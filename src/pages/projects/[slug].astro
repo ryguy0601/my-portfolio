@@ -11,6 +11,7 @@ import { parseProjectImages, isReadmeUrl, fetchReadmeMarkdown } from '../../util
 import { splitLines, splitCommaList } from '../../utils/text';
 import { renderMarkdownSafe } from '../../utils/sanitize';
 import { GitHubProjectsService } from '../../services/githubProjectsService';
+import { PortfolioDataService } from '../../services/portfolioDataService';
 import '../../styles/main.scss';
 
 const { slug } = Astro.params;
@@ -25,48 +26,33 @@ if (!slug) {
   try {
     const isNumeric = /^\d+$/.test(slug);
 
-    let query = supabase
-      .from('projects')
-      .select(`
-        *,
-        project_experience (
-          work_experience (*)
-        )
-      `);
+    const [, dbProjectsRes] = await Promise.all([
+      PortfolioDataService.warmSiteConfigs(supabase),
+      PortfolioDataService.getProjectsWithExperience(supabase),
+    ]);
 
-    if (isNumeric) {
-      query = query.eq('id', parseInt(slug, 10));
-    } else {
-      query = query.eq('slug', slug);
-    }
+    const { projects: ghProjects } = await GitHubProjectsService.getPortfolioProjects(supabase);
+    const dbProjectsList = dbProjectsRes.data || [];
+    allProjectsList = ghProjects || dbProjectsList;
 
-    const { data, error } = await query.maybeSingle();
+    const findProjectInList = (list: any[]) => {
+      const exact = isNumeric
+        ? list.find((p) => String(p.id) === slug || p.id === parseInt(slug, 10))
+        : list.find((p) => p.slug === slug);
+      if (exact) return exact;
 
-    const { data: allDbProjects } = await supabase
-      .from('projects')
-      .select(`
-        *,
-        project_experience (
-          work_experience (*)
-        )
-      `);
-
-    const { projects: ghProjects } = await GitHubProjectsService.getPortfolioProjects(supabase, allDbProjects || []);
-    allProjectsList = ghProjects || allDbProjects || [];
-
-    if (error || !data) {
-      project = allProjectsList.find(
+      const lowerSlug = slug.toLowerCase();
+      return list.find(
         (p) =>
-          String(p.id).toLowerCase() === slug.toLowerCase() ||
-          p.slug?.toLowerCase() === slug.toLowerCase() ||
-          p.repo_name?.toLowerCase() === slug.toLowerCase()
+          String(p.id).toLowerCase() === lowerSlug ||
+          p.slug?.toLowerCase() === lowerSlug ||
+          p.repo_name?.toLowerCase() === lowerSlug
       );
+    };
 
-      if (!project) {
-        notFound = true;
-      }
-    } else {
-      project = data;
+    project = findProjectInList(allProjectsList) || findProjectInList(dbProjectsList);
+    if (!project) {
+      notFound = true;
     }
   } catch (err) {
     console.error(`[projects/[slug]] Error resolving project "${slug}":`, err);
@@ -933,9 +919,12 @@ const pageDescription = project?.summary ? project.summary.slice(0, 155) : 'Engi
 </style>
 
 <script>
+  let slugController: AbortController | null = null;
+
   function setupProjectCarousel() {
     const carouselEl = document.getElementById('projectDetailCarousel');
-    if (!carouselEl) return;
+    if (!carouselEl || carouselEl.dataset.carouselBound) return;
+    carouselEl.dataset.carouselBound = '1';
 
     const thumbBtns = document.querySelectorAll<HTMLButtonElement>('.thumbnail-nav-btn');
     if (thumbBtns.length === 0) return;
@@ -977,7 +966,7 @@ const pageDescription = project?.summary ? project.summary.slice(0, 155) : 'Engi
     });
   }
 
-  function setupImageLightbox() {
+  function setupImageLightbox(signal: AbortSignal) {
     const modal = document.getElementById('imageLightboxModal');
     const modalImg = document.getElementById('lightboxImage') as HTMLImageElement | null;
     const modalCaption = document.getElementById('lightboxCaption');
@@ -1009,33 +998,33 @@ const pageDescription = project?.summary ? project.summary.slice(0, 155) : 'Engi
       if (target.classList.contains('lightbox-backdrop') || target.classList.contains('lightbox-close-btn')) {
         closeLightbox();
       }
-    });
+    }, { signal });
 
     // Close on ESC key
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && modal.classList.contains('active')) {
         closeLightbox();
       }
-    });
+    }, { signal });
 
     // Attach to all zoomable carousel images
     document.querySelectorAll<HTMLImageElement>('.carousel-zoom-img').forEach((img) => {
       img.addEventListener('click', () => {
         openLightbox(img.src, img.alt);
-      });
+      }, { signal });
     });
   }
 
   function initPage() {
+    slugController?.abort();
+    slugController = new AbortController();
     setupProjectCarousel();
-    setupImageLightbox();
+    setupImageLightbox(slugController.signal);
   }
 
-  // Run on initial load and View Transitions page updates
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initPage);
-  } else {
-    initPage();
-  }
+  document.addEventListener('astro:before-swap', () => {
+    slugController?.abort();
+    slugController = null;
+  });
   document.addEventListener('astro:page-load', initPage);
 </script>

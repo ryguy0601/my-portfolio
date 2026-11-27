@@ -2,6 +2,7 @@
 // src/pages/admin/login.astro
 import '../../styles/main.scss';
 
+import { timingSafeEqual } from 'node:crypto';
 import { generateSecret, verify, generateURI } from 'otplib';
 import QRCode from 'qrcode';
 import {
@@ -37,11 +38,14 @@ function getClientIdentifier(): string {
   } catch {
     /* adapter without clientAddress support */
   }
-  return (
-    Astro.request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    Astro.request.headers.get('x-real-ip') ||
-    'unknown'
-  );
+  return 'unknown';
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
 }
 
 // Enrolment mode: keep the candidate secret server-side (httpOnly cookie) so the
@@ -80,7 +84,7 @@ if (Astro.request.method === 'POST') {
     errorMessage = `Too many attempts. Try again in ${Math.ceil(throttle.retryAfterSeconds / 60)} minute(s).`;
   } else if (!MASTER_PASSWORD) {
     errorMessage = 'Configuration error: ADMIN_PASSWORD is not set in your .env file.';
-  } else if (password !== MASTER_PASSWORD) {
+  } else if (!constantTimeEqual(password, MASTER_PASSWORD)) {
     recordLoginFailure(identifier);
     errorMessage = 'Incorrect password.';
   } else if (!token) {

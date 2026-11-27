@@ -2,6 +2,8 @@
 // src/pages/admin/logout.astro
 import { clearAdminSession } from '../../utils/auth';
 
-clearAdminSession(Astro.cookies);
+if (Astro.request.method === 'POST') {
+  clearAdminSession(Astro.cookies);
+}
 return Astro.redirect('/admin/login');
 ---

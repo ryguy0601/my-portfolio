@@ -46,7 +46,12 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
     <!-- Google Fonts: Inter & JetBrains Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript>
+      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    </noscript>
+
+    <link rel="canonical" href={canonicalUrl} />
 
     <!-- Open Graph (LinkedIn, GitHub preview unfurls) -->
     <meta property="og:type" content="website" />
@@ -113,7 +118,7 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
     <nav class="navbar navbar-expand-lg navbar-dark navbar-glass fixed-top py-2">
       <div class="container">
         <!-- Clean Monospace Brand -->
-        <a class="navbar-brand fw-semibold d-flex align-items-center gap-2 text-decoration-none py-1" href={baseUrl}>
+        <a class="navbar-brand fw-semibold d-flex align-items-center gap-2 text-decoration-none py-1" href={baseUrl} data-astro-prefetch="load">
           <span class="brand-dot"></span>
           <span class="text-light tracking-tight" style="font-size: 1rem;">ryan.cuccurullo</span>
         </a>
@@ -135,19 +140,19 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
         <div class="collapse navbar-collapse justify-content-end" id="navbarNav">
           <ul class="navbar-nav align-items-center gap-lg-3 mt-3 mt-lg-0">
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}projects`}>
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}projects`} data-astro-prefetch="load">
                 Projects
               </a>
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}experience`}>
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}experience`} data-astro-prefetch="load">
                 Experience
               </a>
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}resume`}>
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}resume`} data-astro-prefetch="load">
                 Resume
               </a>
             </li>
@@ -157,15 +162,15 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link d-inline-flex align-items-center gap-1" href="https://github.com/ryguy0601" target="_blank" rel="noopener noreferrer" title="GitHub">
-                <i class="bi bi-github"></i>
+              <a class="nav-link px-2 py-1 custom-nav-link d-inline-flex align-items-center gap-1" href="https://github.com/ryguy0601" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
+                <i class="bi bi-github" aria-hidden="true"></i>
                 <span class="d-lg-none ms-1">GitHub</span>
               </a>
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link d-inline-flex align-items-center gap-1" href="https://www.linkedin.com/in/ryan-cuccurullo-48b242261/" target="_blank" rel="noopener noreferrer" title="LinkedIn">
-                <i class="bi bi-linkedin"></i>
+              <a class="nav-link px-2 py-1 custom-nav-link d-inline-flex align-items-center gap-1" href="https://www.linkedin.com/in/ryan-cuccurullo-48b242261/" target="_blank" rel="noopener noreferrer" title="LinkedIn" aria-label="LinkedIn">
+                <i class="bi bi-linkedin" aria-hidden="true"></i>
                 <span class="d-lg-none ms-1">LinkedIn</span>
               </a>
             </li>
@@ -187,7 +192,7 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
             </li>
 
             <li class="nav-item mt-2 mt-lg-0 ms-lg-1">
-              <a class="btn btn-sm px-2 py-1 font-monospace custom-nav-btn" href={adminUrl} style="font-size: 0.78rem;">
+              <a class="btn btn-sm px-2 py-1 font-monospace custom-nav-btn" href={adminUrl} data-astro-prefetch="false" style="font-size: 0.78rem;">
                 admin
               </a>
             </li>
@@ -206,11 +211,19 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
 
     <!-- Page-Specific Interactive Canvas Background Engine -->
     <script>
+      let cleanupCanvas: (() => void) | null = null;
+
       function initBackgroundCanvas() {
+        cleanupCanvas?.();
+        cleanupCanvas = null;
+
         const canvas = document.getElementById("bg-architecture-canvas") as HTMLCanvasElement;
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
+
+        const controller = new AbortController();
+        const { signal } = controller;
 
         let width = (canvas.width = window.innerWidth);
         let height = (canvas.height = window.innerHeight);
@@ -260,17 +273,17 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
         window.addEventListener("resize", () => {
           width = canvas.width = window.innerWidth;
           height = canvas.height = window.innerHeight;
-        });
+        }, { signal });
 
         window.addEventListener("mousemove", (e) => {
           mouse.targetX = e.clientX;
           mouse.targetY = e.clientY;
-        });
+        }, { signal });
 
         window.addEventListener("mouseleave", () => {
           mouse.targetX = -1000;
           mouse.targetY = -1000;
-        });
+        }, { signal });
 
         // --- Mode 1: Home (Architectural Grid + Crosshairs + Data Pulses) ---
         const gridSize = 56;
@@ -658,42 +671,50 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
           }
 
           // Reduced motion: draw a single static frame and stop looping.
-          if (motionQuery.matches || document.hidden) return;
+          if (signal.aborted || motionQuery.matches || document.hidden) return;
           animationFrame = requestAnimationFrame(render);
         }
 
         render();
 
         document.addEventListener("visibilitychange", () => {
-          if (!document.hidden && !animationFrame && !motionQuery.matches) {
+          if (!signal.aborted && !document.hidden && !animationFrame && !motionQuery.matches) {
             animationFrame = requestAnimationFrame(render);
           }
-        });
+        }, { signal });
 
         motionQuery.addEventListener?.("change", () => {
-          if (!motionQuery.matches && !animationFrame && !document.hidden) {
+          if (!signal.aborted && !motionQuery.matches && !animationFrame && !document.hidden) {
             animationFrame = requestAnimationFrame(render);
           }
-        });
+        }, { signal });
+
+        cleanupCanvas = () => {
+          if (animationFrame) {
+            cancelAnimationFrame(animationFrame);
+            animationFrame = 0;
+          }
+          controller.abort();
+        };
       }
 
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", initBackgroundCanvas);
-      } else {
-        initBackgroundCanvas();
-      }
+      document.addEventListener("astro:before-swap", () => {
+        cleanupCanvas?.();
+        cleanupCanvas = null;
+      });
       document.addEventListener("astro:page-load", initBackgroundCanvas);
     </script>
 
     <!-- Bootstrap JS Bundle (kept in sync with the `bootstrap` dependency) -->
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
 
     <!-- Mobile Drawer Auto-Close on Link Click -->
     <script>
       function setupMobileDrawerAutoClose() {
         const navLinks = document.querySelectorAll("#navbarNav .custom-nav-link, #navbarNav .custom-nav-btn");
         const navCollapse = document.getElementById("navbarNav");
-        if (!navCollapse || !navLinks.length) return;
+        if (!navCollapse || !navLinks.length || navCollapse.dataset.drawerBound) return;
+        navCollapse.dataset.drawerBound = "1";
 
         navLinks.forEach((link) => {
           link.addEventListener("click", () => {
@@ -705,11 +726,6 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
         });
       }
 
-      if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", setupMobileDrawerAutoClose);
-      } else {
-        setupMobileDrawerAutoClose();
-      }
       document.addEventListener("astro:page-load", setupMobileDrawerAutoClose);
     </script>
   </body>

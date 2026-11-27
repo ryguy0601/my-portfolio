@@ -9,6 +9,7 @@ import { getTechInfo } from '../utils/techIcons';
 import { parseProjectImages } from '../utils/projects';
 import { splitLines } from '../utils/text';
 import { GitHubProjectsService, DEFAULT_GITHUB_CONFIG } from '../services/githubProjectsService';
+import { PortfolioDataService } from '../services/portfolioDataService';
 import '../styles/main.scss';
 
 const baseUrl = getBaseUrl();
@@ -17,8 +18,16 @@ const adminUrl = getAdminUrl();
 let allProjects: any[] = [];
 let githubConfig = DEFAULT_GITHUB_CONFIG;
 let dbError = false;
+let rawSkillsData: any[] = [];
 
 try {
+  const [, skillsRes] = await Promise.all([
+    PortfolioDataService.warmSiteConfigs(supabase),
+    PortfolioDataService.getSkills(supabase),
+    PortfolioDataService.getProjectsWithExperience(supabase),
+  ]);
+  rawSkillsData = skillsRes.data || [];
+
   const result = await GitHubProjectsService.getPortfolioProjects(supabase);
   allProjects = result.projects || [];
   githubConfig = result.config;
@@ -27,20 +36,11 @@ try {
   dbError = true;
 }
 
-// Fetch all skills for filter chips and merge with any tech_stack items on projects
-const { data: skillsData } = await supabase
-  .from('skills')
-  .select('name, category')
-  .order('name', { ascending: true });
+const skillsData = [...rawSkillsData].sort((a, b) =>
+  String(a?.name || '').localeCompare(String(b?.name || ''))
+);
 
-// Normalize skill key so "Tailwind CSS" and "TailwindCSS", "HTML" and "HTML5", "CSS" and "CSS3" don't duplicate
-const normalizeSkillKey = (raw: string) => {
-  const k = raw.trim().toLowerCase().replace(/\s+/g, '');
-  if (k === 'html5' || k === 'html') return 'html';
-  if (k === 'css3' || k === 'css') return 'css';
-  if (k === 'node.js' || k === 'nodejs' || k === 'node') return 'node';
-  return k;
-};
+import { normalizeSkillKey } from '../utils/skills';
 
 const seenSkills = new Set<string>();
 const mergedSkills: { name: string; iconUrl: string }[] = [];
@@ -153,7 +153,7 @@ const skillList = mergedSkills;
       <!-- Projects Grid -->
       {dbError ? (
         <div class="card p-4 border-danger bg-card text-light rounded-2">
-          <h5 class="fw-bold text-danger">Database Connection Error</h5>
+          <h2 class="h5 fw-bold text-danger">Database Connection Error</h2>
           <p class="text-muted small mb-3">Could not load projects from Supabase.</p>
           <div>
             <a href={adminUrl} class="btn btn-primary btn-sm rounded-1">Admin Dashboard</a>
@@ -369,6 +369,9 @@ const skillList = mergedSkills;
 <script>
   function setupProjectsGridFilter() {
     const searchInput = document.getElementById('projectSearchInput') as HTMLInputElement;
+    if (!searchInput || searchInput.dataset.filterBound) return;
+    searchInput.dataset.filterBound = '1';
+
     const clearSearchBtn = document.getElementById('clearSearchBtn');
     const skillPills = document.querySelectorAll<HTMLButtonElement>('.skill-pill');
     const projectItems = document.querySelectorAll<HTMLElement>('.project-grid-item');
@@ -523,10 +526,5 @@ const skillList = mergedSkills;
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', setupProjectsGridFilter);
-  } else {
-    setupProjectsGridFilter();
-  }
   document.addEventListener('astro:page-load', setupProjectsGridFilter);
 </script>

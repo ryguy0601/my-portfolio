@@ -23,14 +23,44 @@ export interface ThemeCacheStats {
 export class ThemeService {
   private static cachedTheme: Record<string, string> | null = null;
   private static cachedTimestamp: number = 0;
-  // Default TTL: 15 minutes (900,000 ms)
+  // Default TTL: 15 minutes (900,000 ms), stale-while-revalidate window: 60 minutes
   private static defaultTtlMs: number = 15 * 60 * 1000;
+  private static staleTtlMs: number = 60 * 60 * 1000;
+  private static inFlightTheme: Promise<Record<string, string>> | null = null;
   private static cacheHits: number = 0;
   private static cacheMisses: number = 0;
+
+  private static async fetchAndCacheTheme(supabaseClient: any): Promise<Record<string, string>> {
+    if (this.inFlightTheme) {
+      return this.inFlightTheme;
+    }
+
+    this.inFlightTheme = (async () => {
+      try {
+        const { data, error } = await supabaseClient
+          .from('site_theme')
+          .select('variables')
+          .eq('id', 'default')
+          .maybeSingle();
+
+        if (error) throw error;
+
+        const theme = sanitizeTheme(data?.variables);
+        this.cachedTheme = theme;
+        this.cachedTimestamp = Date.now();
+        return { ...theme };
+      } finally {
+        this.inFlightTheme = null;
+      }
+    })();
+
+    return this.inFlightTheme;
+  }
 
   /**
    * Retrieves the active theme. If a valid cached theme exists and is within TTL,
    * it returns the cached theme immediately without querying Supabase.
+   * Uses stale-while-revalidate and in-flight deduplication for concurrent requests.
    */
   static async getTheme(
     supabaseClient: any,
@@ -38,32 +68,29 @@ export class ThemeService {
   ): Promise<Record<string, string>> {
     const ttl = options.ttlMs ?? this.defaultTtlMs;
     const now = Date.now();
+    const age = this.cachedTheme ? now - this.cachedTimestamp : Infinity;
 
-    // Cache Hit: Serve immediately from memory
-    if (
-      !options.forceRefresh &&
-      this.cachedTheme &&
-      now - this.cachedTimestamp < ttl
-    ) {
+    // Fresh Cache Hit: Serve immediately from memory
+    if (!options.forceRefresh && this.cachedTheme && age < ttl) {
       this.cacheHits++;
       return { ...this.cachedTheme };
     }
 
-    // Cache Miss or Force Refresh: Fetch from Supabase
+    // Stale Cache Hit: Serve stale value immediately and refresh in background
+    if (!options.forceRefresh && this.cachedTheme && age < this.staleTtlMs) {
+      this.cacheHits++;
+      if (!this.inFlightTheme) {
+        this.fetchAndCacheTheme(supabaseClient).catch((error) => {
+          console.error('Background theme refresh failed:', error);
+        });
+      }
+      return { ...this.cachedTheme };
+    }
+
+    // Cache Miss or Force Refresh: Fetch from Supabase with in-flight dedup
     this.cacheMisses++;
     try {
-      const { data, error } = await supabaseClient
-        .from('site_theme')
-        .select('variables')
-        .eq('id', 'default')
-        .maybeSingle();
-
-      if (error) throw error;
-
-      const theme = sanitizeTheme(data?.variables);
-      this.cachedTheme = theme;
-      this.cachedTimestamp = now;
-      return { ...theme };
+      return await this.fetchAndCacheTheme(supabaseClient);
     } catch (error) {
       console.error('Unable to load persisted theme from Supabase, serving cached or default:', error);
       if (this.cachedTheme) {

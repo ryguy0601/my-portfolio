@@ -2,6 +2,7 @@
 // src/pages/admin/links.astro
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { supabase, getAdminCounts } from '../../utils/supabase';
+import { PortfolioDataService } from '../../services/portfolioDataService';
 
 let errorMessage = '';
 let successMessage = '';
@@ -30,6 +31,7 @@ if (Astro.request.method === 'POST') {
             throw error;
           }
         } else {
+          PortfolioDataService.invalidateLinks();
           successMessage = 'Linked project to work experience successfully!';
         }
       }
@@ -43,6 +45,7 @@ if (Astro.request.method === 'POST') {
         .match({ project_id, experience_id });
 
       if (error) throw error;
+      PortfolioDataService.invalidateLinks();
       return Astro.redirect('/admin/links');
     }
   } catch (err: any) {
@@ -51,12 +54,20 @@ if (Astro.request.method === 'POST') {
 }
 
 // 2. FETCH DATA & COUNTS FOR TAB BADGES
-const [{ data: projects }, { data: experiences }, { data: links }, adminCounts] = await Promise.all([
-  supabase.from('projects').select('id, title').order('title', { ascending: true }),
-  supabase.from('work_experience').select('id, company, role').order('company', { ascending: true }),
-  supabase.from('project_experience').select('*, projects(title), work_experience(company, role)'),
+const [, { data: rawProjects }, { data: rawExperiences }, { data: links }, adminCounts] = await Promise.all([
+  PortfolioDataService.warmSiteConfigs(supabase),
+  PortfolioDataService.getProjectsWithExperience(supabase),
+  PortfolioDataService.getExperiences(supabase),
+  PortfolioDataService.getProjectLinks(supabase),
   getAdminCounts(supabase)
 ]);
+
+const projects = [...(rawProjects || [])].sort((a, b) =>
+  String(a?.title || '').localeCompare(String(b?.title || ''))
+);
+const experiences = [...(rawExperiences || [])].sort((a, b) =>
+  String(a?.company || '').localeCompare(String(b?.company || ''))
+);
 ---
 
 <AdminLayout 

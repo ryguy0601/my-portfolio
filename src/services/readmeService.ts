@@ -34,7 +34,9 @@ interface ReadmeCacheEntry {
   fetchedAt: number;
 }
 const README_CACHE = new Map<string, ReadmeCacheEntry>();
+const IN_FLIGHT_READMES = new Map<string, Promise<ReadmeFetchResult>>();
 const README_CACHE_TTL_MS = 10 * 60 * 1000;
+const README_STALE_TTL_MS = 30 * 60 * 1000;
 
 /**
  * Service for detecting, resolving, fetching, and sanitizing GitHub and remote README documents.
@@ -128,15 +130,38 @@ export class ReadmeService {
   /**
    * Fetches the markdown from a GitHub or raw README URL, rewriting relative image paths
    * with automatic branch fallback (HEAD -> main -> master).
+   * Uses stale-while-revalidate caching and in-flight deduplication.
    */
   static async fetchReadme(inputUrl: string, options: ReadmeFetchOptions = {}): Promise<ReadmeFetchResult> {
     const cacheKey = inputUrl.trim().toLowerCase();
     const now = Date.now();
     const cached = README_CACHE.get(cacheKey);
-    if (cached && (now - cached.fetchedAt < README_CACHE_TTL_MS)) {
-      return cached.result;
+    if (cached) {
+      const age = now - cached.fetchedAt;
+      if (age < README_CACHE_TTL_MS) {
+        return cached.result;
+      }
+      if (age < README_STALE_TTL_MS) {
+        if (!IN_FLIGHT_READMES.has(cacheKey)) {
+          this.fetchReadmeFresh(inputUrl, cacheKey, options).catch(() => {});
+        }
+        return cached.result;
+      }
     }
 
+    const pending = IN_FLIGHT_READMES.get(cacheKey);
+    if (pending) {
+      return pending;
+    }
+
+    return this.fetchReadmeFresh(inputUrl, cacheKey, options);
+  }
+
+  private static async fetchReadmeFresh(
+    inputUrl: string,
+    cacheKey: string,
+    options: ReadmeFetchOptions = {}
+  ): Promise<ReadmeFetchResult> {
     const resolution = this.resolveReadmeUrl(inputUrl);
     if (!resolution.rawUrl) {
       return {
@@ -153,81 +178,88 @@ export class ReadmeService {
       'User-Agent': 'Portfolio-Engine-Readme-Service'
     };
 
-    try {
-      let res = await fetch(resolution.rawUrl, {
-        headers: fetchHeaders,
-        signal: ReadmeService.buildSignal(options)
-      });
+    const promise = (async (): Promise<ReadmeFetchResult> => {
+      try {
+        let res = await fetch(resolution.rawUrl, {
+          headers: fetchHeaders,
+          signal: ReadmeService.buildSignal(options)
+        });
 
-      // Branch fallback: If HEAD returns 404, fallback to main or master
-      if (!res.ok && resolution.rawUrl.endsWith('/HEAD/README.md') && options.allowFallbackBranches !== false) {
-        const mainUrl = resolution.rawUrl.replace('/HEAD/README.md', '/main/README.md');
-        const mainRes = await fetch(mainUrl, { headers: fetchHeaders, signal: ReadmeService.buildSignal(options) });
-        if (mainRes.ok) {
-          const mainText = await mainRes.text();
-          const cleanText = this.rewriteRelativeMarkdownPaths(mainText, resolution.rawBase.replace('/HEAD/', '/main/'));
-          const result: ReadmeFetchResult = {
-            success: true,
-            markdown: cleanText,
-            rawUrl: mainUrl,
-            charCount: cleanText.length,
-            sourceRepo
-          };
-          README_CACHE.set(cacheKey, { result, fetchedAt: now });
-          return result;
+        // Branch fallback: If HEAD returns 404, fallback to main or master
+        if (!res.ok && resolution.rawUrl.endsWith('/HEAD/README.md') && options.allowFallbackBranches !== false) {
+          const mainUrl = resolution.rawUrl.replace('/HEAD/README.md', '/main/README.md');
+          const mainRes = await fetch(mainUrl, { headers: fetchHeaders, signal: ReadmeService.buildSignal(options) });
+          if (mainRes.ok) {
+            const mainText = await mainRes.text();
+            const cleanText = this.rewriteRelativeMarkdownPaths(mainText, resolution.rawBase.replace('/HEAD/', '/main/'));
+            const result: ReadmeFetchResult = {
+              success: true,
+              markdown: cleanText,
+              rawUrl: mainUrl,
+              charCount: cleanText.length,
+              sourceRepo
+            };
+            README_CACHE.set(cacheKey, { result, fetchedAt: Date.now() });
+            return result;
+          }
+
+          const masterUrl = resolution.rawUrl.replace('/HEAD/README.md', '/master/README.md');
+          const masterRes = await fetch(masterUrl, { headers: fetchHeaders, signal: ReadmeService.buildSignal(options) });
+          if (masterRes.ok) {
+            const masterText = await masterRes.text();
+            const cleanText = this.rewriteRelativeMarkdownPaths(masterText, resolution.rawBase.replace('/HEAD/', '/master/'));
+            const result: ReadmeFetchResult = {
+              success: true,
+              markdown: cleanText,
+              rawUrl: masterUrl,
+              charCount: cleanText.length,
+              sourceRepo
+            };
+            README_CACHE.set(cacheKey, { result, fetchedAt: Date.now() });
+            return result;
+          }
         }
 
-        const masterUrl = resolution.rawUrl.replace('/HEAD/README.md', '/master/README.md');
-        const masterRes = await fetch(masterUrl, { headers: fetchHeaders, signal: ReadmeService.buildSignal(options) });
-        if (masterRes.ok) {
-          const masterText = await masterRes.text();
-          const cleanText = this.rewriteRelativeMarkdownPaths(masterText, resolution.rawBase.replace('/HEAD/', '/master/'));
-          const result: ReadmeFetchResult = {
-            success: true,
-            markdown: cleanText,
-            rawUrl: masterUrl,
-            charCount: cleanText.length,
-            sourceRepo
+        if (!res.ok) {
+          return {
+            success: false,
+            markdown: null,
+            rawUrl: resolution.rawUrl,
+            charCount: 0,
+            sourceRepo,
+            error: `GitHub returned HTTP ${res.status} (${res.statusText}). Verify the repository name or branch.`
           };
-          README_CACHE.set(cacheKey, { result, fetchedAt: now });
-          return result;
         }
-      }
 
-      if (!res.ok) {
+        const text = await res.text();
+        const cleanMarkdown = this.rewriteRelativeMarkdownPaths(text, resolution.rawBase);
+
+        const result: ReadmeFetchResult = {
+          success: true,
+          markdown: cleanMarkdown,
+          rawUrl: resolution.rawUrl,
+          charCount: cleanMarkdown.length,
+          sourceRepo
+        };
+        README_CACHE.set(cacheKey, { result, fetchedAt: Date.now() });
+        return result;
+      } catch (err: any) {
+        const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
         return {
           success: false,
           markdown: null,
           rawUrl: resolution.rawUrl,
           charCount: 0,
           sourceRepo,
-          error: `GitHub returned HTTP ${res.status} (${res.statusText}). Verify the repository name or branch.`
+          error: isTimeout ? 'README request timed out.' : (err.message || 'Network error fetching README.')
         };
+      } finally {
+        IN_FLIGHT_READMES.delete(cacheKey);
       }
+    })();
 
-      const text = await res.text();
-      const cleanMarkdown = this.rewriteRelativeMarkdownPaths(text, resolution.rawBase);
-
-      const result: ReadmeFetchResult = {
-        success: true,
-        markdown: cleanMarkdown,
-        rawUrl: resolution.rawUrl,
-        charCount: cleanMarkdown.length,
-        sourceRepo
-      };
-      README_CACHE.set(cacheKey, { result, fetchedAt: now });
-      return result;
-    } catch (err: any) {
-      const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-      return {
-        success: false,
-        markdown: null,
-        rawUrl: resolution.rawUrl,
-        charCount: 0,
-        sourceRepo,
-        error: isTimeout ? 'README request timed out.' : (err.message || 'Network error fetching README.')
-      };
-    }
+    IN_FLIGHT_READMES.set(cacheKey, promise);
+    return promise;
   }
 
   /**

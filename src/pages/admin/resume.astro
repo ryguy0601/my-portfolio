@@ -5,13 +5,19 @@ import { supabase, getAdminCounts } from '../../utils/supabase';
 import { groupSkillsByCategory } from '../../utils/skills';
 import { ResumeService } from '../../services/resumeService';
 import { GitHubProjectsService } from '../../services/githubProjectsService';
+import { PortfolioDataService } from '../../services/portfolioDataService';
 import '../../styles/resume-styles.scss';
 
-// Fetch data & counts for tab counters (including skills and unified projects)
-const [portfolioProjectsResult, { data: experiences }, { data: skills }, adminCounts, savedConfig] = await Promise.all([
+// Warm site configs and DB tables in parallel, then resolve projects, counts, & saved config
+const [, { data: experiences }, { data: skills }] = await Promise.all([
+  PortfolioDataService.warmSiteConfigs(supabase),
+  PortfolioDataService.getExperiences(supabase),
+  PortfolioDataService.getSkills(supabase),
+  PortfolioDataService.getProjectsWithExperience(supabase),
+]);
+
+const [portfolioProjectsResult, adminCounts, savedConfig] = await Promise.all([
   GitHubProjectsService.getPortfolioProjects(supabase),
-  supabase.from('work_experience').select('*').order('order_index', { ascending: true }),
-  supabase.from('skills').select('*').order('category', { ascending: true }).order('order_index', { ascending: true }),
   getAdminCounts(supabase),
   ResumeService.getConfig(supabase)
 ]);
@@ -584,7 +590,6 @@ const groupedSkills = groupSkillsByCategory(skills || []);
 
 <script>
   import { SmartEditorService } from '../../services/smartEditorService';
-  import { Document, Paragraph, TextRun, Packer, HeadingLevel } from 'docx';
   import { downloadResumeDirectPdf, downloadCoverLetterDirectPdf } from '../../utils/resumePdfGenerator';
   import { escapeHtml } from '../../utils/text';
 
@@ -1572,6 +1577,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
     });
 
     document.getElementById('download-docx-btn')?.addEventListener('click', async () => {
+      const { Document, Paragraph, TextRun, Packer, HeadingLevel } = await import('docx');
       const current = getCurrentState();
       const children: any[] = [];
 

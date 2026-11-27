@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { supabase } from '../../utils/supabase';
 import { scrapeJobPage, callGeminiOptimization, callGeminiRefinement } from '../../services/geminiService';
 import { GitHubProjectsService } from '../../services/githubProjectsService';
+import { PortfolioDataService } from '../../services/portfolioDataService';
 
 export const POST: APIRoute = async ({ request }) => {
   try {
@@ -21,8 +22,8 @@ export const POST: APIRoute = async ({ request }) => {
 
     // Fetch skills, experiences, and active portfolio projects
     const [{ data: skills }, { data: experiences }, portfolioProjectsResult] = await Promise.all([
-      supabase.from('skills').select('*').order('category', { ascending: true }),
-      supabase.from('work_experience').select('*').order('order_index', { ascending: true }),
+      PortfolioDataService.getSkills(supabase),
+      PortfolioDataService.getExperiences(supabase),
       GitHubProjectsService.getPortfolioProjects(supabase)
     ]);
 

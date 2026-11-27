@@ -4,13 +4,14 @@ import Layout from '../layouts/Layout.astro';
 import { supabase } from '../utils/supabase';
 import { getBaseUrl } from '../utils/url';
 import { splitLines } from '../utils/text';
+import { PortfolioDataService } from '../services/portfolioDataService';
 
 const baseUrl = getBaseUrl();
 
-const { data: experiences, error } = await supabase
-  .from('work_experience')
-  .select('*')
-  .order('order_index', { ascending: true });
+const [, { data: experiences, error }] = await Promise.all([
+  PortfolioDataService.warmSiteConfigs(supabase),
+  PortfolioDataService.getExperiences(supabase),
+]);
 
 const expList = experiences || [];
 ---

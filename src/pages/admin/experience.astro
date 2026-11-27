@@ -2,6 +2,7 @@
 // src/pages/admin/experience.astro
 import AdminLayout from '../../layouts/AdminLayout.astro';
 import { supabase, getAdminCounts } from '../../utils/supabase';
+import { PortfolioDataService } from '../../services/portfolioDataService';
 
 let errorMessage = '';
 let successMessage = '';
@@ -39,10 +40,12 @@ if (Astro.request.method === 'POST') {
         if (expId) {
           const { error } = await supabase.from('work_experience').update(payload).eq('id', expId);
           if (error) throw error;
+          PortfolioDataService.invalidateExperiences();
           return Astro.redirect('/admin/experience');
         } else {
           const { error } = await supabase.from('work_experience').insert([payload]);
           if (error) throw error;
+          PortfolioDataService.invalidateExperiences();
           successMessage = 'Work experience added successfully!';
         }
       }
@@ -51,6 +54,8 @@ if (Astro.request.method === 'POST') {
       await supabase.from('project_experience').delete().eq('experience_id', id);
       const { error } = await supabase.from('work_experience').delete().eq('id', id);
       if (error) throw error;
+      PortfolioDataService.invalidateExperiences();
+      PortfolioDataService.invalidateLinks();
       return Astro.redirect('/admin/experience');
     }
   } catch (err: any) {
@@ -59,8 +64,9 @@ if (Astro.request.method === 'POST') {
 }
 
 // 2. FETCH EXPERIENCES & COUNTS FOR TAB BADGES
-const [{ data: experiences }, adminCounts] = await Promise.all([
-  supabase.from('work_experience').select('*').order('order_index', { ascending: true }),
+const [, { data: experiences }, adminCounts] = await Promise.all([
+  PortfolioDataService.warmSiteConfigs(supabase),
+  PortfolioDataService.getExperiences(supabase),
   getAdminCounts(supabase)
 ]);
 

@@ -9,10 +9,11 @@ let errorMessage = '';
 let successMessage = '';
 let theme = { ...DEFAULT_THEME };
 
-const adminCounts = await getAdminCounts(supabase);
+let adminCounts: any;
 
 try {
   if (Astro.request.method === 'POST') {
+    adminCounts = await getAdminCounts(supabase);
     const formData = await Astro.request.formData();
     const actionType = formData.get('action_type')?.toString();
     if (actionType === 'reset_theme') {
@@ -29,9 +30,17 @@ try {
       successMessage = 'Theme saved successfully.';
     }
   } else {
-    theme = await ThemeService.getTheme(supabase);
+    const [countsResult, loadedTheme] = await Promise.all([
+      getAdminCounts(supabase),
+      ThemeService.getTheme(supabase),
+    ]);
+    adminCounts = countsResult;
+    theme = loadedTheme;
   }
 } catch (error) {
+  if (!adminCounts) {
+    adminCounts = await getAdminCounts(supabase).catch(() => ({ projects: 0, experience: 0, skills: 0, links: 0 }));
+  }
   console.error('Theme settings request failed:', error);
   errorMessage = 'Theme settings could not be loaded. Run the database setup migration, then try again.';
 }

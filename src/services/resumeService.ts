@@ -58,21 +58,85 @@ function mergeResumeConfig(persisted: Record<string, any> | null | undefined): R
   return { ...DEFAULT_RESUME_CONFIG, ...overrides } as ResumeConfig;
 }
 
-export class ResumeService {
-  static async getConfig(supabaseClient: any): Promise<ResumeConfig> {
-    try {
-      const { data, error } = await supabaseClient
-        .from('site_theme')
-        .select('variables')
-        .eq('id', 'resume_config')
-        .maybeSingle();
+const DEFAULT_TTL_MS = 10 * 60 * 1000;
+const STALE_TTL_MS = 30 * 60 * 1000;
 
-      if (error) throw error;
-      if (data && data.variables && typeof data.variables === 'object') {
-        return mergeResumeConfig(data.variables);
+export class ResumeService {
+  private static cachedConfig: ResumeConfig | null = null;
+  private static cachedTimestamp: number = 0;
+  private static inFlightConfig: Promise<ResumeConfig> | null = null;
+
+  static isCacheValid(ttlMs: number = DEFAULT_TTL_MS): boolean {
+    return Boolean(this.cachedConfig && Date.now() - this.cachedTimestamp < ttlMs);
+  }
+
+  static setCachedConfig(persisted: Record<string, any> | null | undefined): void {
+    this.cachedConfig = mergeResumeConfig(persisted);
+    this.cachedTimestamp = Date.now();
+  }
+
+  static invalidateCache(): void {
+    this.cachedConfig = null;
+    this.cachedTimestamp = 0;
+    this.inFlightConfig = null;
+  }
+
+  private static async fetchAndCacheConfig(supabaseClient: any): Promise<ResumeConfig> {
+    if (this.inFlightConfig) {
+      return this.inFlightConfig;
+    }
+
+    this.inFlightConfig = (async () => {
+      try {
+        const { data, error } = await supabaseClient
+          .from('site_theme')
+          .select('variables')
+          .eq('id', 'resume_config')
+          .maybeSingle();
+
+        if (error) throw error;
+        const merged =
+          data && data.variables && typeof data.variables === 'object'
+            ? mergeResumeConfig(data.variables)
+            : { ...DEFAULT_RESUME_CONFIG };
+        this.cachedConfig = merged;
+        this.cachedTimestamp = Date.now();
+        return { ...merged };
+      } finally {
+        this.inFlightConfig = null;
       }
+    })();
+
+    return this.inFlightConfig;
+  }
+
+  static async getConfig(
+    supabaseClient: any,
+    options: { forceRefresh?: boolean } = {}
+  ): Promise<ResumeConfig> {
+    const now = Date.now();
+    const age = this.cachedConfig ? now - this.cachedTimestamp : Infinity;
+
+    if (!options.forceRefresh && this.cachedConfig && age < DEFAULT_TTL_MS) {
+      return { ...this.cachedConfig };
+    }
+
+    if (!options.forceRefresh && this.cachedConfig && age < STALE_TTL_MS) {
+      if (!this.inFlightConfig) {
+        this.fetchAndCacheConfig(supabaseClient).catch((err) => {
+          console.error('Background resume config refresh failed:', err);
+        });
+      }
+      return { ...this.cachedConfig };
+    }
+
+    try {
+      return await this.fetchAndCacheConfig(supabaseClient);
     } catch (err) {
       console.error('Error fetching resume config from Supabase:', err);
+      if (this.cachedConfig) {
+        return { ...this.cachedConfig };
+      }
     }
     return { ...DEFAULT_RESUME_CONFIG };
   }
@@ -93,6 +157,7 @@ export class ResumeService {
         });
 
       if (error) throw error;
+      this.setCachedConfig(fullConfig);
       return { success: true, config: fullConfig };
     } catch (error) {
       console.error('Failed to save resume config to database:', error);

@@ -37,3 +37,11 @@ export function extractUniqueCategories(
   const categories = skills.map((s) => s.category?.trim()).filter(Boolean) as string[];
   return Array.from(new Set(categories)).sort();
 }
+
+export function normalizeSkillKey(raw: string): string {
+  const k = raw.trim().toLowerCase().replace(/\s+/g, '');
+  if (k === 'html5' || k === 'html') return 'html';
+  if (k === 'css3' || k === 'css') return 'css';
+  if (k === 'node.js' || k === 'nodejs' || k === 'node') return 'node';
+  return k;
+}

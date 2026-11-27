@@ -5,6 +5,7 @@ import { supabase, getAdminCounts } from '../../utils/supabase';
 import { getTechInfo, techIconMap } from '../../utils/techIcons';
 import { groupSkillsByCategory, extractUniqueCategories } from '../../utils/skills';
 import { splitCommaList } from '../../utils/text';
+import { PortfolioDataService } from '../../services/portfolioDataService';
 
 let errorMessage = '';
 let successMessage = '';
@@ -32,6 +33,7 @@ if (Astro.request.method === 'POST') {
           .update({ category, name: namesRaw, order_index })
           .eq('id', skillId);
         if (error) throw error;
+        PortfolioDataService.invalidateSkills();
         return Astro.redirect('/admin/skills');
       } else {
         const skillNames = splitCommaList(namesRaw);
@@ -43,12 +45,14 @@ if (Astro.request.method === 'POST') {
 
         const { error } = await supabase.from('skills').insert(records);
         if (error) throw error;
+        PortfolioDataService.invalidateSkills();
         successMessage = `Saved ${records.length} skill entry/entries successfully!`;
       }
     } else if (actionType === 'delete_skill') {
       const id = formData.get('id')?.toString();
       const { error } = await supabase.from('skills').delete().eq('id', id);
       if (error) throw error;
+      PortfolioDataService.invalidateSkills();
       return Astro.redirect('/admin/skills');
     }
   } catch (err: any) {
@@ -61,8 +65,9 @@ if (Astro.request.method === 'POST') {
 }
 
 // 2. FETCH SKILLS AND TAB COUNTS
-const [{ data: skills }, adminCounts] = await Promise.all([
-  supabase.from('skills').select('*').order('category', { ascending: true }).order('order_index', { ascending: true }),
+const [, { data: skills }, adminCounts] = await Promise.all([
+  PortfolioDataService.warmSiteConfigs(supabase),
+  PortfolioDataService.getSkills(supabase),
   getAdminCounts(supabase)
 ]);
 

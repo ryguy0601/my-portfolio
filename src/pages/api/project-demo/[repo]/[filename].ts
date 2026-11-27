@@ -71,6 +71,7 @@ export const GET: APIRoute = async ({ params }) => {
           headers: {
             'Content-Type': contentType,
             'Cache-Control': 'public, max-age=3600',
+            ...(contentType === 'image/svg+xml' ? { 'Content-Security-Policy': 'sandbox' } : {}),
           },
         });
       }
@@ -85,7 +86,7 @@ export const GET: APIRoute = async ({ params }) => {
   for (const branch of branches) {
     try {
       const remoteUrl = `https://raw.githubusercontent.com/ryguy0601/${encodeURIComponent(repo)}/${branch}/demoPics/${encodeURIComponent(filename)}`;
-      const remoteRes = await fetch(remoteUrl);
+      const remoteRes = await fetch(remoteUrl, { signal: AbortSignal.timeout(5000) });
       if (remoteRes.ok) {
         const arrayBuffer = await remoteRes.arrayBuffer();
         return new Response(arrayBuffer, {
@@ -93,6 +94,8 @@ export const GET: APIRoute = async ({ params }) => {
           headers: {
             'Content-Type': contentType,
             'Cache-Control': 'public, max-age=86400, s-maxage=86400',
+            'Vercel-CDN-Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800',
+            ...(contentType === 'image/svg+xml' ? { 'Content-Security-Policy': 'sandbox' } : {}),
           },
         });
       }

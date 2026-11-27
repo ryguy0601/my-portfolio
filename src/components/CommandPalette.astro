@@ -189,7 +189,13 @@ const baseUrl = getBaseUrl();
 </style>
 
 <script>
+  let cmdPaletteController: AbortController | null = null;
+
   function setupCommandPalette() {
+    cmdPaletteController?.abort();
+    cmdPaletteController = new AbortController();
+    const { signal } = cmdPaletteController;
+
     const dialog = document.getElementById('command-palette-dialog') as HTMLDialogElement | null;
     const input = document.getElementById('cmd-input') as HTMLInputElement | null;
     const resultsContainer = document.getElementById('cmd-results');
@@ -216,7 +222,7 @@ const baseUrl = getBaseUrl();
           openPalette();
         }
       }
-    });
+    }, { signal });
 
     // Close on clicking backdrop
     dialog.addEventListener('click', (e) => {
@@ -229,7 +235,7 @@ const baseUrl = getBaseUrl();
       if (!inDialog) {
         closePalette();
       }
-    });
+    }, { signal });
 
     // Filtering items on input
     const filterItems = (query: string) => {
@@ -263,21 +269,20 @@ const baseUrl = getBaseUrl();
 
     input.addEventListener('input', () => {
       filterItems(input.value);
-    });
+    }, { signal });
 
     // Wire any nav triggers (e.g. search icons or navbar cmd-k button)
     document.querySelectorAll('[data-open-cmd-palette]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         openPalette();
-      });
+      }, { signal });
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', setupCommandPalette);
-  } else {
-    setupCommandPalette();
-  }
+  document.addEventListener('astro:before-swap', () => {
+    cmdPaletteController?.abort();
+    cmdPaletteController = null;
+  });
   document.addEventListener('astro:page-load', setupCommandPalette);
 </script>

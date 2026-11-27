@@ -9,7 +9,16 @@ import { getTechInfo } from '../utils/techIcons';
 import { parseProjectImages } from '../utils/projects';
 import { splitLines } from '../utils/text';
 import { GitHubProjectsService } from '../services/githubProjectsService';
+import { PortfolioDataService } from '../services/portfolioDataService';
 import '../styles/index.scss';
+
+// Warm site configs, skills, experiences, and DB projects in parallel
+const [, { data: skillsData }, { data: experiencesData }] = await Promise.all([
+  PortfolioDataService.warmSiteConfigs(supabase),
+  PortfolioDataService.getSkills(supabase),
+  PortfolioDataService.getExperiences(supabase),
+  PortfolioDataService.getProjectsWithExperience(supabase),
+]);
 
 // Fetch all projects according to the active GitHub/Database mode configured in Admin
 const { projects: allProjectsData } = await GitHubProjectsService.getPortfolioProjects(supabase);
@@ -20,27 +29,7 @@ const featuredProjects = featuredCandidates.length > 0 ? featuredCandidates : (a
 const dbProjects = (allProjectsData || []).slice(0, 5);
 const totalProjectsCount = (allProjectsData || []).length;
 
-// Fetch all skills for the ticker
-const { data: skillsData } = await supabase
-  .from('skills')
-  .select('*')
-  .order('category', { ascending: true })
-  .order('order_index', { ascending: true });
-
-// Fetch work experience
-const { data: experiencesData } = await supabase
-  .from('work_experience')
-  .select('*')
-  .order('order_index', { ascending: true });
-
-// Combine skills table with any additional tech_stack items used on projects so no skill is ever left out
-const normalizeSkillKey = (raw: string) => {
-  const k = raw.trim().toLowerCase().replace(/\s+/g, '');
-  if (k === 'html5' || k === 'html') return 'html';
-  if (k === 'css3' || k === 'css') return 'css';
-  if (k === 'node.js' || k === 'nodejs' || k === 'node') return 'node';
-  return k;
-};
+import { normalizeSkillKey } from '../utils/skills';
 
 const seenSkillNames = new Set<string>();
 const combinedSkillNames: string[] = [];
@@ -320,7 +309,7 @@ const baseUrl = getBaseUrl();
                     </div>
 
                     <!-- Left-to-Right Gradient Overlay (Compact on Left -> Rapidly Transparent Towards Picture on Right) -->
-                    <div class="featured-slide-gradient position-absolute top-0 start-0 w-100 h-100 pointer-events-none"></div>
+                    <div class="featured-slide-gradient position-absolute top-0 start-0 w-100 h-100 pe-none"></div>
 
                     <!-- Narrower Left-Hand Content Panel -->
                     <div class="featured-slide-content position-relative p-4 p-md-5">
@@ -724,7 +713,20 @@ const baseUrl = getBaseUrl();
 </style>
 
 <script>
-  document.addEventListener("DOMContentLoaded", () => {
+  import { navigate } from 'astro:transitions/client';
+
+  let homeController: AbortController | null = null;
+
+  document.addEventListener("astro:before-swap", () => {
+    homeController?.abort();
+    homeController = null;
+  });
+
+  document.addEventListener("astro:page-load", () => {
+    homeController?.abort();
+    homeController = new AbortController();
+    const { signal } = homeController;
+
     const terminal = document.getElementById("terminal-text");
     const container = document.getElementById("terminal-container");
     if (!terminal || !container) return;
@@ -765,7 +767,18 @@ const baseUrl = getBaseUrl();
       ]
     ];
 
-    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
 
     function highlightCode(code: string) {
       let safe = code
@@ -782,17 +795,19 @@ const baseUrl = getBaseUrl();
 
     async function runTerminal() {
       let idx = 0;
-      while (true) {
+      while (!signal.aborted && terminal!.isConnected) {
         const currentSteps = terminalVariations[idx % terminalVariations.length];
         idx++;
 
         let currentText = "";
         terminal!.innerHTML = "";
         await wait(400);
+        if (signal.aborted || !terminal!.isConnected) return;
 
         for (let step of currentSteps) {
           if (typeof step === "string") {
             for (let char of step) {
+              if (signal.aborted || !terminal!.isConnected) return;
               currentText += char;
               terminal!.innerHTML = highlightCode(currentText);
               await wait(18);
@@ -804,16 +819,17 @@ const baseUrl = getBaseUrl();
     }
     runTerminal();
 
-    // Clickable Skill Ticker -> Navigate to /projects?skill=...
+    // Clickable Skill Ticker -> Navigate to /projects?skill=... via SPA ClientRouter
+    const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
     document.querySelectorAll<HTMLElement>('.ticker-item').forEach((item) => {
       item.addEventListener('click', () => {
         const skill = item.getAttribute('data-skill-name');
         if (!skill) return;
 
-        const targetUrl = new URL(`${window.location.origin}/projects`);
+        const targetUrl = new URL(`${window.location.origin}${base}/projects`);
         targetUrl.searchParams.set('skill', skill);
-        window.location.href = targetUrl.toString();
-      });
+        navigate(`${targetUrl.pathname}${targetUrl.search}`);
+      }, { signal });
     });
 
     // Multi-Photo Switcher inside Featured Project Carousel Slides

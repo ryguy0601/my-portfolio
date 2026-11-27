@@ -4,15 +4,21 @@ import Layout from '../layouts/Layout.astro';
 import { supabase } from '../utils/supabase';
 import { ResumeService } from '../services/resumeService';
 import { GitHubProjectsService } from '../services/githubProjectsService';
+import { PortfolioDataService } from '../services/portfolioDataService';
 import { splitLines, formatMarkdownBold } from '../utils/text';
 import '../styles/resume-styles.scss';
 
-// Fetch database records, active unified projects, and saved resume decision config
-const [portfolioProjectsResult, { data: experiences }, { data: skills }, savedConfig] = await Promise.all([
+// Warm site configs and database tables in parallel, then resolve projects & resume config
+const [, { data: experiences }, { data: skills }] = await Promise.all([
+  PortfolioDataService.warmSiteConfigs(supabase),
+  PortfolioDataService.getExperiences(supabase),
+  PortfolioDataService.getSkills(supabase),
+  PortfolioDataService.getProjectsWithExperience(supabase),
+]);
+
+const [portfolioProjectsResult, savedConfig] = await Promise.all([
   GitHubProjectsService.getPortfolioProjects(supabase),
-  supabase.from('work_experience').select('*').order('order_index', { ascending: true }),
-  supabase.from('skills').select('*').order('category', { ascending: true }).order('order_index', { ascending: true }),
-  ResumeService.getConfig(supabase)
+  ResumeService.getConfig(supabase),
 ]);
 
 const projects = portfolioProjectsResult?.projects || [];
@@ -384,8 +390,6 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
 </style>
 
 <script>
-  import { downloadResumeDirectPdf } from '../utils/resumePdfGenerator';
-
   const triggerDownload = async (btnTextEl?: HTMLElement | null) => {
     const sheet = document.getElementById('public-resume-sheet');
     if (!sheet) return;
@@ -396,6 +400,7 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
       const rawData = sheet.getAttribute('data-resume-data');
       if (rawData) {
         const resumeData = JSON.parse(rawData);
+        const { downloadResumeDirectPdf } = await import('../utils/resumePdfGenerator');
         await downloadResumeDirectPdf(resumeData, `${(resumeData.name || 'Resume').replace(/\s+/g, '_')}.pdf`);
       } else {
         window.print();
@@ -409,6 +414,10 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
   };
 
   function setupResumeActions() {
+    const sheet = document.getElementById('public-resume-sheet');
+    if (!sheet || sheet.dataset.actionsBound) return;
+    sheet.dataset.actionsBound = '1';
+
     const publicBtn = document.getElementById('public-print-btn');
     const mobileBtn = document.getElementById('mobile-print-btn');
     const copyEmailBtn = document.getElementById('copy-email-btn');
@@ -448,10 +457,5 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', setupResumeActions);
-  } else {
-    setupResumeActions();
-  }
   document.addEventListener('astro:page-load', setupResumeActions);
 </script>

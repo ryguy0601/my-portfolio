@@ -27,27 +27,29 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
 
   const pathname = new URL(context.request.url).pathname;
-  const authenticated = isAdminAuthenticated(context.cookies);
-
   const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
   const isApiRoute = pathname === '/api' || pathname.startsWith('/api/');
+  const isPublic = isPublicRoute(pathname);
 
-  if (isPublicRoute(pathname)) {
+  if (isPublic) {
     // Already signed in? Skip the login form.
-    if (pathname === '/admin/login' && authenticated && context.request.method === 'GET') {
+    if (pathname === '/admin/login' && context.request.method === 'GET' && isAdminAuthenticated(context.cookies)) {
       return context.redirect('/admin');
     }
     return next();
   }
 
-  if ((isAdminRoute || isApiRoute) && !authenticated) {
-    if (isApiRoute) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' }
-      });
+  if (isAdminRoute || isApiRoute) {
+    const authenticated = isAdminAuthenticated(context.cookies);
+    if (!authenticated) {
+      if (isApiRoute) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return context.redirect('/admin/login');
     }
-    return context.redirect('/admin/login');
   }
 
   const response = await next();
@@ -63,14 +65,16 @@ export const onRequest = defineMiddleware(async (context, next) => {
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
   // Edge and Browser Caching Optimization:
-  // Public HTML routes (non-admin, non-API) can be cached by the Vercel Edge Network
-  // for 10 minutes with stale-while-revalidate for instantaneous edge responses.
+  // Public HTML routes (non-admin, non-API) are cached at the edge with stale-while-revalidate.
   if (!isAdminRoute && !isApiRoute && context.request.method === 'GET') {
     if (response.status === 200 && !response.headers.has('Cache-Control')) {
-      response.headers.set(
-        'Cache-Control',
-        'public, max-age=60, s-maxage=600, stale-while-revalidate=86400'
-      );
+      response.headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+      response.headers.set('CDN-Cache-Control', 'public, s-maxage=600, stale-while-revalidate=86400');
+      response.headers.set('Vercel-CDN-Cache-Control', 'public, s-maxage=600, stale-while-revalidate=86400');
+    }
+  } else if ((isAdminRoute || isApiRoute) && !pathname.startsWith('/api/project-demo/')) {
+    if (!response.headers.has('Cache-Control')) {
+      response.headers.set('Cache-Control', 'private, no-store');
     }
   }
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { slugify } from '../utils/text';
+import { PortfolioDataService } from './portfolioDataService';
 
 export type GitHubSyncMode = 'database' | 'hybrid' | 'github';
 
@@ -62,7 +63,18 @@ let githubConfigCache: { config: GitHubPortfolioConfig; fetchedAt: number } | nu
 let portfolioProjectsCache: { projects: any[]; config: GitHubPortfolioConfig; fetchedAt: number } | null = null;
 const demoPicsCache = new Map<string, { images: string[]; fetchedAt: number }>();
 const repoLanguagesCache = new Map<string, { languages: string[]; fetchedAt: number }>();
+const singleRepoCache = new Map<string, { repo: GitHubRepoSummary | null; fetchedAt: number }>();
+
+const inFlightRepos = new Map<string, Promise<GitHubRepoSummary[]>>();
+const inFlightSingleRepo = new Map<string, Promise<GitHubRepoSummary | null>>();
+const inFlightLanguages = new Map<string, Promise<string[]>>();
+const inFlightDemoPics = new Map<string, Promise<string[]>>();
+let inFlightConfig: Promise<GitHubPortfolioConfig> | null = null;
+let inFlightPortfolioProjects: Promise<{ projects: any[]; config: GitHubPortfolioConfig }> | null = null;
+
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const STALE_TTL_MS = 30 * 60 * 1000; // 30 minutes SWR window
+const GITHUB_FETCH_TIMEOUT_MS = 5000;
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.avif']);
 
@@ -285,25 +297,21 @@ function findLocalDemoPics(repoName: string): string[] {
  * Checks the GitHub repository's root `/demoPics` folder for images via GitHub Contents API,
  * returning direct `raw.githubusercontent.com/<full_name>/<branch>/demoPics/<file>` URLs.
  */
-async function fetchRemoteRepoDemoPics(
+async function fetchRemoteRepoDemoPicsFresh(
   fullName: string,
-  defaultBranch: string
+  defaultBranch: string,
+  cacheKey: string
 ): Promise<string[]> {
-  const cacheKey = `${fullName}@${defaultBranch}`;
-  const now = Date.now();
-  const cached = demoPicsCache.get(cacheKey);
-  if (cached && now - cached.fetchedAt < CACHE_TTL_MS) {
-    return cached.images;
-  }
-
   try {
     const res = await fetch(
       `https://api.github.com/repos/${fullName}/contents/demoPics?ref=${encodeURIComponent(defaultBranch)}`,
       {
         headers: getGitHubHeaders(),
+        signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
       }
     );
 
+    const now = Date.now();
     if (!res.ok) {
       demoPicsCache.set(cacheKey, { images: [], fetchedAt: now });
       return [];
@@ -327,55 +335,130 @@ async function fetchRemoteRepoDemoPics(
     demoPicsCache.set(cacheKey, { images, fetchedAt: now });
     return images;
   } catch {
-    return [];
+    return demoPicsCache.get(cacheKey)?.images || [];
+  } finally {
+    inFlightDemoPics.delete(cacheKey);
   }
 }
 
+async function fetchRemoteRepoDemoPics(
+  fullName: string,
+  defaultBranch: string
+): Promise<string[]> {
+  const cacheKey = `${fullName}@${defaultBranch}`;
+  const now = Date.now();
+  const cached = demoPicsCache.get(cacheKey);
+  if (cached) {
+    const age = now - cached.fetchedAt;
+    if (age < CACHE_TTL_MS) {
+      return cached.images;
+    }
+    if (age < STALE_TTL_MS) {
+      if (!inFlightDemoPics.has(cacheKey)) {
+        const bgPromise = fetchRemoteRepoDemoPicsFresh(fullName, defaultBranch, cacheKey);
+        inFlightDemoPics.set(cacheKey, bgPromise);
+        bgPromise.catch(() => {});
+      }
+      return cached.images;
+    }
+  }
+
+  const pending = inFlightDemoPics.get(cacheKey);
+  if (pending) {
+    return pending;
+  }
+
+  const promise = fetchRemoteRepoDemoPicsFresh(fullName, defaultBranch, cacheKey);
+  inFlightDemoPics.set(cacheKey, promise);
+  return promise;
+}
+
 export class GitHubProjectsService {
+  private static normalizeConfig(variables: Record<string, any> | null | undefined): GitHubPortfolioConfig {
+    if (!variables || typeof variables !== 'object') {
+      return { ...DEFAULT_GITHUB_CONFIG };
+    }
+    return {
+      ...DEFAULT_GITHUB_CONFIG,
+      ...variables,
+      excludedRepos: Array.isArray(variables.excludedRepos) ? variables.excludedRepos : [],
+      featuredRepos: Array.isArray(variables.featuredRepos) ? variables.featuredRepos : [],
+      customLanguages:
+        variables.customLanguages && typeof variables.customLanguages === 'object'
+          ? variables.customLanguages
+          : {},
+      customRepos: Array.isArray(variables.customRepos) ? variables.customRepos : [],
+    };
+  }
+
+  static isConfigCacheValid(ttlMs: number = CACHE_TTL_MS): boolean {
+    return Boolean(githubConfigCache && Date.now() - githubConfigCache.fetchedAt < ttlMs);
+  }
+
+  static setCachedConfig(variables: Record<string, any> | null | undefined): void {
+    githubConfigCache = {
+      config: this.normalizeConfig(variables),
+      fetchedAt: Date.now(),
+    };
+  }
+
+  static invalidateProjectsCache(): void {
+    portfolioProjectsCache = null;
+    inFlightPortfolioProjects = null;
+  }
+
+  private static async fetchAndCacheConfig(supabaseClient: any): Promise<GitHubPortfolioConfig> {
+    if (inFlightConfig) {
+      return inFlightConfig;
+    }
+
+    inFlightConfig = (async () => {
+      try {
+        const { data, error } = await supabaseClient
+          .from('site_theme')
+          .select('variables')
+          .eq('id', 'github_config')
+          .maybeSingle();
+
+        if (error) throw error;
+        const config = this.normalizeConfig(data?.variables);
+        githubConfigCache = { config, fetchedAt: Date.now() };
+        return { ...config };
+      } catch (err) {
+        console.error('Error loading github_config from Supabase:', err);
+        if (githubConfigCache) {
+          return { ...githubConfigCache.config };
+        }
+        const fallback = { ...DEFAULT_GITHUB_CONFIG };
+        githubConfigCache = { config: fallback, fetchedAt: Date.now() };
+        return fallback;
+      } finally {
+        inFlightConfig = null;
+      }
+    })();
+
+    return inFlightConfig;
+  }
+
   /**
    * Loads the GitHub integration configuration stored in site_theme (id = 'github_config').
    */
   static async getConfig(supabaseClient: any, forceRefresh = false): Promise<GitHubPortfolioConfig> {
     const now = Date.now();
-    if (!forceRefresh && githubConfigCache && (now - githubConfigCache.fetchedAt < CACHE_TTL_MS)) {
+    const age = githubConfigCache ? now - githubConfigCache.fetchedAt : Infinity;
+
+    if (!forceRefresh && githubConfigCache && age < CACHE_TTL_MS) {
       return { ...githubConfigCache.config };
     }
 
-    try {
-      const { data, error } = await supabaseClient
-        .from('site_theme')
-        .select('variables')
-        .eq('id', 'github_config')
-        .maybeSingle();
-
-      if (error) throw error;
-      if (data && data.variables) {
-        const config: GitHubPortfolioConfig = {
-          ...DEFAULT_GITHUB_CONFIG,
-          ...data.variables,
-          excludedRepos: Array.isArray(data.variables.excludedRepos)
-            ? data.variables.excludedRepos
-            : [],
-          featuredRepos: Array.isArray(data.variables.featuredRepos)
-            ? data.variables.featuredRepos
-            : [],
-          customLanguages:
-            data.variables.customLanguages && typeof data.variables.customLanguages === 'object'
-              ? data.variables.customLanguages
-              : {},
-          customRepos: Array.isArray(data.variables.customRepos)
-            ? data.variables.customRepos
-            : [],
-        };
-        githubConfigCache = { config, fetchedAt: now };
-        return { ...config };
+    if (!forceRefresh && githubConfigCache && age < STALE_TTL_MS) {
+      if (!inFlightConfig) {
+        this.fetchAndCacheConfig(supabaseClient).catch(() => {});
       }
-    } catch (err) {
-      console.error('Error loading github_config from Supabase:', err);
+      return { ...githubConfigCache.config };
     }
-    const fallback = { ...DEFAULT_GITHUB_CONFIG };
-    githubConfigCache = { config: fallback, fetchedAt: now };
-    return fallback;
+
+    return this.fetchAndCacheConfig(supabaseClient);
   }
 
   /**
@@ -385,8 +468,7 @@ export class GitHubProjectsService {
     supabaseClient: any,
     config: Partial<GitHubPortfolioConfig>
   ): Promise<{ success: boolean; config: GitHubPortfolioConfig; error?: any }> {
-    githubConfigCache = null;
-    portfolioProjectsCache = null;
+    this.invalidateProjectsCache();
     try {
       const current = await this.getConfig(supabaseClient, true);
       const merged: GitHubPortfolioConfig = {
@@ -416,6 +498,7 @@ export class GitHubProjectsService {
       });
 
       if (error) throw error;
+      githubConfigCache = { config: merged, fetchedAt: Date.now() };
       return { success: true, config: merged };
     } catch (error) {
       console.error('Failed to save github_config:', error);
@@ -427,30 +510,13 @@ export class GitHubProjectsService {
     }
   }
 
-  /**
-   * Fetches strictly public repositories (`type=public` & `!repo.private`) for the configured GitHub username.
-   */
-  static async fetchPublicRepos(
-    username: string,
-    options?: { forceRefresh?: boolean }
-  ): Promise<GitHubRepoSummary[]> {
-    const cleanUser = (username || 'ryguy0601').trim();
-    const now = Date.now();
-
-    if (
-      !options?.forceRefresh &&
-      repoCache &&
-      repoCache.username.toLowerCase() === cleanUser.toLowerCase() &&
-      now - repoCache.fetchedAt < CACHE_TTL_MS
-    ) {
-      return repoCache.repos;
-    }
-
+  private static async fetchPublicReposFresh(cleanUser: string): Promise<GitHubRepoSummary[]> {
     try {
       const response = await fetch(
         `https://api.github.com/users/${encodeURIComponent(cleanUser)}/repos?type=public&sort=updated&per_page=100`,
         {
           headers: getGitHubHeaders(),
+          signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
         }
       );
 
@@ -488,13 +554,128 @@ export class GitHubProjectsService {
       repoCache = {
         username: cleanUser,
         repos: publicRepos,
-        fetchedAt: now,
+        fetchedAt: Date.now(),
       };
 
       return publicRepos;
     } catch (err) {
       console.error('Failed to fetch public GitHub repositories:', err);
       return repoCache?.repos || [];
+    } finally {
+      inFlightRepos.delete(cleanUser.toLowerCase());
+    }
+  }
+
+  /**
+   * Fetches strictly public repositories (`type=public` & `!repo.private`) for the configured GitHub username.
+   */
+  static async fetchPublicRepos(
+    username: string,
+    options?: { forceRefresh?: boolean }
+  ): Promise<GitHubRepoSummary[]> {
+    const cleanUser = (username || 'ryguy0601').trim();
+    const userKey = cleanUser.toLowerCase();
+    const now = Date.now();
+
+    if (
+      !options?.forceRefresh &&
+      repoCache &&
+      repoCache.username.toLowerCase() === userKey
+    ) {
+      const age = now - repoCache.fetchedAt;
+      if (age < CACHE_TTL_MS) {
+        return repoCache.repos;
+      }
+      if (age < STALE_TTL_MS) {
+        if (!inFlightRepos.has(userKey)) {
+          const bgPromise = this.fetchPublicReposFresh(cleanUser);
+          inFlightRepos.set(userKey, bgPromise);
+          bgPromise.catch(() => {});
+        }
+        return repoCache.repos;
+      }
+    }
+
+    if (!options?.forceRefresh) {
+      const pending = inFlightRepos.get(userKey);
+      if (pending) return pending;
+    }
+
+    const promise = this.fetchPublicReposFresh(cleanUser);
+    if (!options?.forceRefresh) {
+      inFlightRepos.set(userKey, promise);
+    }
+    return promise;
+  }
+
+  private static buildFallbackSingleRepo(fullName: string): GitHubRepoSummary {
+    const parts = fullName.split('/');
+    const repoName = parts[1] || fullName;
+    return {
+      id: Math.abs(slugify(fullName).split('').reduce((acc, char) => (acc << 5) - acc + char.charCodeAt(0), 0)),
+      name: repoName,
+      full_name: fullName,
+      private: false,
+      fork: false,
+      archived: false,
+      html_url: `https://github.com/${fullName}`,
+      description: null,
+      homepage: null,
+      language: null,
+      has_pages: false,
+      topics: [],
+      stargazers_count: 0,
+      forks_count: 0,
+      default_branch: 'main',
+      updated_at: new Date().toISOString(),
+      pushed_at: new Date().toISOString(),
+    };
+  }
+
+  private static async fetchSingleRepoFresh(fullName: string, cacheKey: string): Promise<GitHubRepoSummary | null> {
+    try {
+      const response = await fetch(`https://api.github.com/repos/${fullName}`, {
+        headers: getGitHubHeaders(),
+        signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
+      });
+
+      if (!response.ok) {
+        console.error(`GitHub API returned status ${response.status} for ${fullName}`);
+        return singleRepoCache.get(cacheKey)?.repo ?? this.buildFallbackSingleRepo(fullName);
+      }
+
+      const r = await response.json();
+      if (!r || r.private) {
+        singleRepoCache.set(cacheKey, { repo: null, fetchedAt: Date.now() });
+        return null;
+      }
+
+      const summary: GitHubRepoSummary = {
+        id: r.id,
+        name: r.name,
+        full_name: r.full_name,
+        private: false,
+        fork: Boolean(r.fork),
+        archived: Boolean(r.archived),
+        html_url: r.html_url,
+        description: r.description || null,
+        homepage: r.homepage || null,
+        language: r.language || null,
+        has_pages: Boolean(r.has_pages),
+        topics: Array.isArray(r.topics) ? r.topics : [],
+        stargazers_count: Number(r.stargazers_count || 0),
+        forks_count: Number(r.forks_count || 0),
+        default_branch: r.default_branch || 'main',
+        updated_at: r.updated_at || '',
+        pushed_at: r.pushed_at || '',
+      };
+      singleRepoCache.set(cacheKey, { repo: summary, fetchedAt: Date.now() });
+      return summary;
+    } catch (err) {
+      console.error(`Failed to fetch repo ${fullName}:`, err);
+      return singleRepoCache.get(cacheKey)?.repo ?? this.buildFallbackSingleRepo(fullName);
+    } finally {
+      inFlightSingleRepo.delete(cacheKey);
     }
   }
 
@@ -516,84 +697,59 @@ export class GitHubProjectsService {
       fullName = `ryguy0601/${raw}`;
     }
 
+    const cacheKey = fullName.toLowerCase();
+    const now = Date.now();
+    const cached = singleRepoCache.get(cacheKey);
+    if (cached) {
+      const age = now - cached.fetchedAt;
+      if (age < CACHE_TTL_MS) {
+        return cached.repo;
+      }
+      if (age < STALE_TTL_MS) {
+        if (!inFlightSingleRepo.has(cacheKey)) {
+          const bgPromise = this.fetchSingleRepoFresh(fullName, cacheKey);
+          inFlightSingleRepo.set(cacheKey, bgPromise);
+          bgPromise.catch(() => {});
+        }
+        return cached.repo;
+      }
+    }
+
+    const pending = inFlightSingleRepo.get(cacheKey);
+    if (pending) return pending;
+
+    const promise = this.fetchSingleRepoFresh(fullName, cacheKey);
+    inFlightSingleRepo.set(cacheKey, promise);
+    return promise;
+  }
+
+  private static async fetchRepoLanguagesFresh(cleanRepo: string, cacheKey: string): Promise<string[]> {
     try {
-      const response = await fetch(`https://api.github.com/repos/${fullName}`, {
+      const response = await fetch(`https://api.github.com/repos/${cleanRepo}/languages`, {
         headers: getGitHubHeaders(),
+        signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
       });
 
+      const now = Date.now();
       if (!response.ok) {
-        console.error(`GitHub API returned status ${response.status} for ${fullName}`);
-        // Fallback gracefully if rate-limited: parse repository name from URL
-        const parts = fullName.split('/');
-        const owner = parts[0];
-        const repoName = parts[1] || fullName;
-        return {
-          id: Math.abs(slugify(fullName).split('').reduce((acc, char) => (acc << 5) - acc + char.charCodeAt(0), 0)),
-          name: repoName,
-          full_name: fullName,
-          private: false,
-          fork: false,
-          archived: false,
-          html_url: `https://github.com/${fullName}`,
-          description: null,
-          homepage: null,
-          language: null,
-          has_pages: false,
-          topics: [],
-          stargazers_count: 0,
-          forks_count: 0,
-          default_branch: 'main',
-          updated_at: new Date().toISOString(),
-          pushed_at: new Date().toISOString(),
-        };
+        repoLanguagesCache.set(cacheKey, { languages: [], fetchedAt: now });
+        return [];
       }
 
-      const r = await response.json();
-      if (!r || r.private) return null;
-
-      return {
-        id: r.id,
-        name: r.name,
-        full_name: r.full_name,
-        private: false,
-        fork: Boolean(r.fork),
-        archived: Boolean(r.archived),
-        html_url: r.html_url,
-        description: r.description || null,
-        homepage: r.homepage || null,
-        language: r.language || null,
-        has_pages: Boolean(r.has_pages),
-        topics: Array.isArray(r.topics) ? r.topics : [],
-        stargazers_count: Number(r.stargazers_count || 0),
-        forks_count: Number(r.forks_count || 0),
-        default_branch: r.default_branch || 'main',
-        updated_at: r.updated_at || '',
-        pushed_at: r.pushed_at || '',
-      };
+      const data = await response.json();
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        // Sort languages by byte count descending
+        const langs = Object.keys(data).filter((k) => typeof data[k] === 'number');
+        repoLanguagesCache.set(cacheKey, { languages: langs, fetchedAt: now });
+        return langs;
+      }
     } catch (err) {
-      console.error(`Failed to fetch repo ${fullName}:`, err);
-      const parts = fullName.split('/');
-      const repoName = parts[1] || fullName;
-      return {
-        id: Math.abs(slugify(fullName).split('').reduce((acc, char) => (acc << 5) - acc + char.charCodeAt(0), 0)),
-        name: repoName,
-        full_name: fullName,
-        private: false,
-        fork: false,
-        archived: false,
-        html_url: `https://github.com/${fullName}`,
-        description: null,
-        homepage: null,
-        language: null,
-        has_pages: false,
-        topics: [],
-        stargazers_count: 0,
-        forks_count: 0,
-        default_branch: 'main',
-        updated_at: new Date().toISOString(),
-        pushed_at: new Date().toISOString(),
-      };
+      console.error(`Failed to fetch languages for repo ${cleanRepo}:`, err);
+      return repoLanguagesCache.get(cacheKey)?.languages || [];
+    } finally {
+      inFlightLanguages.delete(cacheKey);
     }
+    return [];
   }
 
   /**
@@ -602,33 +758,30 @@ export class GitHubProjectsService {
    */
   static async fetchRepoLanguages(fullName: string): Promise<string[]> {
     const cleanRepo = fullName.trim();
+    const cacheKey = cleanRepo.toLowerCase();
     const now = Date.now();
-    const cached = repoLanguagesCache.get(cleanRepo.toLowerCase());
-    if (cached && now - cached.fetchedAt < CACHE_TTL_MS) {
-      return cached.languages;
+    const cached = repoLanguagesCache.get(cacheKey);
+    if (cached) {
+      const age = now - cached.fetchedAt;
+      if (age < CACHE_TTL_MS) {
+        return cached.languages;
+      }
+      if (age < STALE_TTL_MS) {
+        if (!inFlightLanguages.has(cacheKey)) {
+          const bgPromise = this.fetchRepoLanguagesFresh(cleanRepo, cacheKey);
+          inFlightLanguages.set(cacheKey, bgPromise);
+          bgPromise.catch(() => {});
+        }
+        return cached.languages;
+      }
     }
 
-    try {
-      const response = await fetch(`https://api.github.com/repos/${cleanRepo}/languages`, {
-        headers: getGitHubHeaders(),
-      });
+    const pending = inFlightLanguages.get(cacheKey);
+    if (pending) return pending;
 
-      if (!response.ok) {
-        repoLanguagesCache.set(cleanRepo.toLowerCase(), { languages: [], fetchedAt: now });
-        return [];
-      }
-
-      const data = await response.json();
-      if (data && typeof data === 'object' && !Array.isArray(data)) {
-        // Sort languages by byte count descending
-        const langs = Object.keys(data).filter((k) => typeof data[k] === 'number');
-        repoLanguagesCache.set(cleanRepo.toLowerCase(), { languages: langs, fetchedAt: now });
-        return langs;
-      }
-    } catch (err) {
-      console.error(`Failed to fetch languages for repo ${cleanRepo}:`, err);
-    }
-    return [];
+    const promise = this.fetchRepoLanguagesFresh(cleanRepo, cacheKey);
+    inFlightLanguages.set(cacheKey, promise);
+    return promise;
   }
 
   /**
@@ -665,11 +818,13 @@ export class GitHubProjectsService {
   ): Promise<any> {
     const stackItems: string[] = [];
 
-    // 1. First, check if languages were passed or fetch all languages from GitHub
-    let detectedLangs = repo.languages;
-    if (!detectedLangs || detectedLangs.length === 0) {
-      detectedLangs = await this.fetchRepoLanguages(repo.full_name);
-    }
+    // 1. Fetch languages (if needed) and demo images in parallel
+    const [detectedLangs, demoImages] = await Promise.all([
+      repo.languages && repo.languages.length > 0
+        ? Promise.resolve(repo.languages)
+        : this.fetchRepoLanguages(repo.full_name),
+      this.resolveRepoDemoImages(repo),
+    ]);
 
     // Add all detected languages
     for (const lang of detectedLangs) {
@@ -705,7 +860,6 @@ export class GitHubProjectsService {
       stackItems.push('GitHub');
     }
 
-    const demoImages = await this.resolveRepoDemoImages(repo);
     const slug = slugify(repo.name) || repo.name.toLowerCase();
 
     // Resolve live demo URL:
@@ -766,28 +920,62 @@ export class GitHubProjectsService {
     config: GitHubPortfolioConfig;
   }> {
     const now = Date.now();
-    if (!dbProjects && portfolioProjectsCache && (now - portfolioProjectsCache.fetchedAt < CACHE_TTL_MS)) {
-      return {
-        projects: portfolioProjectsCache.projects,
-        config: portfolioProjectsCache.config,
-      };
+    if (!dbProjects && portfolioProjectsCache) {
+      const age = now - portfolioProjectsCache.fetchedAt;
+      if (age < CACHE_TTL_MS) {
+        return {
+          projects: portfolioProjectsCache.projects,
+          config: portfolioProjectsCache.config,
+        };
+      }
+      if (age < STALE_TTL_MS) {
+        if (!inFlightPortfolioProjects) {
+          const bgPromise = this.computePortfolioProjects(supabaseClient);
+          inFlightPortfolioProjects = bgPromise;
+          bgPromise.catch(() => {}).finally(() => {
+            inFlightPortfolioProjects = null;
+          });
+        }
+        return {
+          projects: portfolioProjectsCache.projects,
+          config: portfolioProjectsCache.config,
+        };
+      }
     }
 
-    const config = await this.getConfig(supabaseClient);
-
-    let curated = dbProjects;
-    if (!curated) {
-      const { data } = await supabaseClient
-        .from('projects')
-        .select('*')
-        .order('id', { ascending: false });
-      curated = data || [];
+    if (!dbProjects && inFlightPortfolioProjects) {
+      return inFlightPortfolioProjects;
     }
+
+    if (!dbProjects) {
+      const promise = this.computePortfolioProjects(supabaseClient).finally(() => {
+        inFlightPortfolioProjects = null;
+      });
+      inFlightPortfolioProjects = promise;
+      return promise;
+    }
+
+    return this.computePortfolioProjects(supabaseClient, dbProjects);
+  }
+
+  private static async computePortfolioProjects(
+    supabaseClient: any,
+    dbProjects?: any[]
+  ): Promise<{
+    projects: any[];
+    config: GitHubPortfolioConfig;
+  }> {
+    const [config, curated] = dbProjects
+      ? [await this.getConfig(supabaseClient), dbProjects]
+      : await Promise.all([
+          this.getConfig(supabaseClient),
+          PortfolioDataService.getProjectsWithExperience(supabaseClient).then((r) => r.data || []),
+        ]);
 
     if (config.mode === 'database') {
       const result = { projects: curated, config };
       if (!dbProjects) {
-        portfolioProjectsCache = { ...result, fetchedAt: now };
+        portfolioProjectsCache = { ...result, fetchedAt: Date.now() };
       }
       return result;
     }
@@ -870,7 +1058,7 @@ export class GitHubProjectsService {
         config,
       };
       if (!dbProjects) {
-        portfolioProjectsCache = { ...result, fetchedAt: now };
+        portfolioProjectsCache = { ...result, fetchedAt: Date.now() };
       }
       return result;
     }
@@ -932,7 +1120,7 @@ export class GitHubProjectsService {
       config,
     };
     if (!dbProjects) {
-      portfolioProjectsCache = { ...result, fetchedAt: now };
+      portfolioProjectsCache = { ...result, fetchedAt: Date.now() };
     }
     return result;
   }
@@ -941,7 +1129,14 @@ export class GitHubProjectsService {
     repoCache = null;
     githubConfigCache = null;
     portfolioProjectsCache = null;
+    inFlightConfig = null;
+    inFlightPortfolioProjects = null;
     demoPicsCache.clear();
     repoLanguagesCache.clear();
+    singleRepoCache.clear();
+    inFlightRepos.clear();
+    inFlightSingleRepo.clear();
+    inFlightLanguages.clear();
+    inFlightDemoPics.clear();
   }
 }

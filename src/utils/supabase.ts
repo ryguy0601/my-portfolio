@@ -1,6 +1,7 @@
 // src/utils/supabase.ts
 import { createClient } from '@supabase/supabase-js';
 import { GitHubProjectsService } from '../services/githubProjectsService';
+import { PortfolioDataService } from '../services/portfolioDataService';
 
 const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL || '';
 const supabaseKey = import.meta.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -25,16 +26,11 @@ export interface AdminCounts {
 export async function getAdminCounts(client: any = supabase): Promise<AdminCounts> {
   const sb = client || supabase;
   try {
-    const [
-      portfolioResult,
-      { count: experience },
-      { count: skills },
-      { count: links }
-    ] = await Promise.all([
+    const [portfolioResult, expRes, skillsRes, linksRes] = await Promise.all([
       GitHubProjectsService.getPortfolioProjects(sb).catch(() => ({ projects: [] })),
-      sb.from('work_experience').select('*', { count: 'exact', head: true }),
-      sb.from('skills').select('*', { count: 'exact', head: true }),
-      sb.from('project_experience').select('*', { count: 'exact', head: true })
+      PortfolioDataService.getExperiences(sb).catch(() => ({ data: [] })),
+      PortfolioDataService.getSkills(sb).catch(() => ({ data: [] })),
+      PortfolioDataService.getProjectLinks(sb).catch(() => ({ data: [] })),
     ]);
 
     const activeProjectCount = Array.isArray(portfolioResult?.projects)
@@ -43,9 +39,9 @@ export async function getAdminCounts(client: any = supabase): Promise<AdminCount
 
     return {
       projects: activeProjectCount,
-      experience: experience ?? 0,
-      skills: skills ?? 0,
-      links: links ?? 0
+      experience: Array.isArray(expRes?.data) ? expRes.data.length : 0,
+      skills: Array.isArray(skillsRes?.data) ? skillsRes.data.length : 0,
+      links: Array.isArray(linksRes?.data) ? linksRes.data.length : 0,
     };
   } catch (error) {
     console.error('Failed to retrieve admin counts:', error);
