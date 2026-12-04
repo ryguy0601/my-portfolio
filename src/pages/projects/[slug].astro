@@ -102,13 +102,13 @@ if (rawContent) {
 }
 
 // Extract linked company/internship experience
-const associatedExperiences = (project?.project_experience || [])
-  .map((pe: any) => pe.work_experience)
+const associatedExperiences = (Array.isArray(project?.project_experience) ? project.project_experience : [])
+  .map((pe: any) => pe?.work_experience)
   .filter(Boolean);
 
 const techCount = splitCommaList(project?.tech_stack).length;
 const heroImage = images[0] || (project?.repo_name ? `https://opengraph.githubassets.com/1/ryguy0601/${project.repo_name}` : '/og-image.png');
-const pageDescription = project?.summary ? project.summary.slice(0, 155) : 'Engineering deep dive and architecture showcase.';
+const pageDescription = project?.summary ? String(project.summary).slice(0, 155) : 'Engineering deep dive and architecture showcase.';
 ---
 
 <Layout 
@@ -209,7 +209,7 @@ const pageDescription = project?.summary ? project.summary.slice(0, 155) : 'Engi
                     <span class="window-dot dot-green"></span>
                   </div>
                   <span class="window-title font-monospace text-muted small text-truncate">
-                    {project.title.toLowerCase().replace(/\s+/g, '-')}-preview.app
+                    {(project.title || 'project').toLowerCase().replace(/\s+/g, '-')}-preview.app
                   </span>
                 </div>
 
