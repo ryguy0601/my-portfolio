@@ -49,7 +49,10 @@ export const GET: APIRoute = async ({ url }) => {
       location: e.location,
       start_date: e.start_date,
       end_date: e.end_date,
-      is_current: Boolean(e.is_current),
+      is_current:
+        typeof e.is_current === 'boolean'
+          ? e.is_current
+          : /^(present|current)$/i.test(String(e.end_date || '').trim()),
       description: e.description,
       bullets: e.bullets || [],
     }));
