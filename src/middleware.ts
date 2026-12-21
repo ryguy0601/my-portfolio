@@ -4,17 +4,20 @@ import { isAdminAuthenticated } from './utils/auth';
 /**
  * Routes that must stay reachable without an admin session.
  * Everything under /api is authenticated by default (e.g. /api/optimize-resume,
- * /api/resume-config) — EXCEPT public project demo media assets (/api/project-demo/*).
+ * /api/resume-config) — EXCEPT public project demo media assets (/api/project-demo/*)
+ * and read-only GET /api/resume-data.
  */
 const PUBLIC_PATHS = new Set<string>([
   '/admin/login',
   '/admin/logout'
 ]);
 
-function isPublicRoute(pathname: string): boolean {
+function isPublicRoute(pathname: string, method: string): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;
   // Project demo screenshots and gifs are public assets
   if (pathname.startsWith('/api/project-demo/')) return true;
+  // Read-only public resume data endpoint
+  if (pathname === '/api/resume-data' && method === 'GET') return true;
   return false;
 }
 
@@ -29,7 +32,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const pathname = new URL(context.request.url).pathname;
   const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
   const isApiRoute = pathname === '/api' || pathname.startsWith('/api/');
-  const isPublic = isPublicRoute(pathname);
+  const isPublic = isPublicRoute(pathname, context.request.method);
 
   if (isPublic) {
     // Already signed in? Skip the login form.
