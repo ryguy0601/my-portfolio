@@ -42,15 +42,30 @@ const skillsData = [...rawSkillsData].sort((a, b) =>
 
 import { normalizeSkillKey } from '../utils/skills';
 
+const skillProjectCounts = new Map<string, number>();
+for (const p of allProjects || []) {
+  const uniqueProjectKeys = new Set<string>(
+    (p.tech_stack || '')
+      .split(',')
+      .map((t: string) => t.trim())
+      .filter(Boolean)
+      .map((t: string) => normalizeSkillKey(t))
+  );
+  for (const key of uniqueProjectKeys) {
+    skillProjectCounts.set(key, (skillProjectCounts.get(key) || 0) + 1);
+  }
+}
+
 const seenSkills = new Set<string>();
-const mergedSkills: { name: string; iconUrl: string }[] = [];
+const mergedSkills: { name: string; key: string; iconUrl: string; count: number }[] = [];
 
 for (const s of skillsData || []) {
   const clean = s.name?.trim();
   const key = clean ? normalizeSkillKey(clean) : '';
-  if (clean && !seenSkills.has(key)) {
+  const count = key ? skillProjectCounts.get(key) || 0 : 0;
+  if (clean && count > 0 && !seenSkills.has(key)) {
     seenSkills.add(key);
-    mergedSkills.push({ name: clean, iconUrl: getTechInfo(clean).iconUrl });
+    mergedSkills.push({ name: clean, key, iconUrl: getTechInfo(clean).iconUrl, count });
   }
 }
 
@@ -58,13 +73,15 @@ for (const p of allProjects || []) {
   const techs = (p.tech_stack || '').split(',').map((t: string) => t.trim()).filter(Boolean);
   for (const t of techs) {
     const key = normalizeSkillKey(t);
-    if (!seenSkills.has(key)) {
+    const count = skillProjectCounts.get(key) || 0;
+    if (count > 0 && !seenSkills.has(key)) {
       seenSkills.add(key);
-      mergedSkills.push({ name: t, iconUrl: getTechInfo(t).iconUrl });
+      mergedSkills.push({ name: t, key, iconUrl: getTechInfo(t).iconUrl, count });
     }
   }
 }
 
+mergedSkills.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 const skillList = mergedSkills;
 ---
 
@@ -93,24 +110,26 @@ const skillList = mergedSkills;
           <div>
             <h1 class="h2 fw-bold text-light mb-2">All Projects</h1>
             <p class="text-muted mb-0" style="max-width: 600px;">
-              Production applications, developer tools, and automation pipelines. Click any technology below to filter.
+              Production applications, developer tools, and automation pipelines. Search by keyword or technology, or pick a stack below.
             </p>
           </div>
 
           <!-- Search Input -->
-          <div style="min-width: 280px;">
+          <div class="project-search-wrap">
             <div class="input-group input-group-sm project-search-group">
               <span class="input-group-text project-search-addon" aria-hidden="true">
                 <i class="bi bi-search"></i>
               </span>
-              <label for="projectSearchInput" class="visually-hidden">Search projects</label>
+              <label for="projectSearchInput" class="visually-hidden">Search projects or technologies</label>
               <input 
                 type="text" 
                 id="projectSearchInput" 
                 class="form-control project-search-input font-monospace" 
-                placeholder="Filter by keyword..."
+                placeholder="Search projects or technologies..."
                 autocomplete="off"
+                aria-keyshortcuts="/"
               />
+              <kbd id="searchShortcutHint" class="input-group-text project-search-kbd font-monospace d-none d-md-inline-flex" aria-hidden="true">/</kbd>
               <button 
                 class="btn btn-outline-secondary text-muted d-none" 
                 type="button" 
@@ -150,12 +169,16 @@ const skillList = mergedSkills;
                   type="button" 
                   class="btn btn-sm rounded-1 px-2 py-1 font-monospace skill-pill text-light d-inline-flex align-items-center gap-2 flex-shrink-0 text-nowrap" 
                   data-skill={skill.name}
+                  data-skill-key={skill.key}
+                  data-total-count={String(skill.count)}
                   aria-pressed="false"
                 >
                   <img src={skill.iconUrl} alt="" class="skill-pill-icon" width="13" height="13" loading="lazy" />
                   <span>{skill.name}</span>
+                  <span class="skill-pill-count">{skill.count}</span>
                 </button>
               ))}
+              <span id="noMatchingTechHint" class="text-muted font-monospace small d-none px-2 py-1 text-nowrap">No matching technologies</span>
             </div>
             <button
               type="button"
@@ -168,8 +191,9 @@ const skillList = mergedSkills;
           </div>
         )}
 
-        <div id="filterStatus" class="small text-muted font-monospace mt-3" role="status" aria-live="polite" style="font-size: 0.78rem;">
-          Showing <span id="visibleProjectsCount" class="text-light fw-semibold">{allProjects.length}</span> of {allProjects.length} projects
+        <div id="filterStatus" class="d-flex flex-wrap align-items-center justify-content-between gap-2 small text-muted font-monospace mt-3" role="status" aria-live="polite" style="font-size: 0.78rem;">
+          <span>Showing <span id="visibleProjectsCount" class="text-light fw-semibold">{allProjects.length}</span> of {allProjects.length} projects</span>
+          <div id="activeFilterChips" class="d-inline-flex flex-wrap align-items-center gap-2"></div>
         </div>
       </div>
 
@@ -242,7 +266,7 @@ const skillList = mergedSkills;
 
                     <!-- Tech Stack Badges -->
                     <div class="pt-2 mb-3 border-top border-secondary">
-                      <TechBadgeList techStack={project.tech_stack} boxSize={28} iconSize={14} />
+                      <TechBadgeList techStack={project.tech_stack} boxSize={28} iconSize={14} interactive={true} />
                     </div>
 
                     <!-- Footer Links -->
@@ -421,10 +445,26 @@ const skillList = mergedSkills;
     }
   }
 
+  .project-search-wrap {
+    min-width: 280px;
+    width: 100%;
+    max-width: 380px;
+  }
+
   .project-search-addon {
     background-color: var(--projects-control-bg, var(--card-bg)) !important;
     border-color: var(--card-border-color) !important;
     color: var(--color-text-muted-light) !important;
+  }
+
+  .project-search-kbd {
+    background-color: var(--projects-control-bg, var(--card-bg)) !important;
+    border-color: var(--card-border-color) !important;
+    border-left: 0 !important;
+    color: var(--color-text-muted-dark) !important;
+    font-size: 0.7rem;
+    align-items: center;
+    padding-inline: 0.5rem;
   }
 
   .project-search-input {
@@ -451,11 +491,15 @@ const skillList = mergedSkills;
     border: 1px solid var(--card-border-color);
     background: var(--projects-control-bg, var(--card-bg));
     color: var(--color-text-muted-light);
-    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
 
     &:hover {
       border-color: var(--color-secondary);
       color: var(--body-color);
+    }
+
+    &.is-zero-match {
+      opacity: 0.55;
     }
 
     &.active {
@@ -463,10 +507,60 @@ const skillList = mergedSkills;
       border-color: var(--color-primary) !important;
       color: var(--color-on-accent) !important;
       font-weight: 600;
+      opacity: 1;
 
       .skill-pill-icon {
         filter: brightness(0);
       }
+
+      .skill-pill-count {
+        color: var(--color-on-accent);
+        opacity: 0.78;
+      }
+    }
+  }
+
+  .skill-pill-count {
+    font-size: 0.68rem;
+    color: var(--color-text-muted-dark);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :global(.active-filter-chip) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.18rem 0.5rem;
+    border-radius: var(--radius-xs, 4px);
+    border: 1px solid rgba(var(--color-primary-rgb), 0.45);
+    background: rgba(var(--color-primary-rgb), 0.12);
+    color: var(--color-primary-light, var(--color-primary));
+    font-family: var(--bs-font-monospace, monospace);
+    font-size: 0.72rem;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+
+    &:hover {
+      border-color: var(--color-primary);
+      background: rgba(var(--color-primary-rgb), 0.22);
+      color: var(--body-color);
+    }
+  }
+
+  :global(.active-filter-reset) {
+    padding: 0.18rem 0.4rem;
+    border: 0;
+    background: transparent;
+    color: var(--color-text-muted-light);
+    font-family: var(--bs-font-monospace, monospace);
+    font-size: 0.72rem;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--color-primary);
     }
   }
 
@@ -519,6 +613,13 @@ const skillList = mergedSkills;
 
 <script>
   import { normalizeSkillKey } from '../utils/skills';
+  import {
+    expandSearchTokens,
+    buildSkillSearchHaystack,
+    matchesAllTokenGroups,
+    matchesAnyTokenGroup,
+    findExactMatchingSkill,
+  } from '../utils/projectSearch';
 
   let projectsFilterController: AbortController | null = null;
   let skillTrackResizeObserver: ResizeObserver | null = null;
@@ -542,19 +643,82 @@ const skillList = mergedSkills;
     const { signal } = projectsFilterController;
 
     const clearSearchBtn = document.getElementById('clearSearchBtn');
+    const searchShortcutHint = document.getElementById('searchShortcutHint');
+    const skillFilterBar = document.querySelector<HTMLElement>('.skill-filter-bar');
     const skillPills = document.querySelectorAll<HTMLButtonElement>('.skill-pill');
     const skillTrack = document.getElementById('skillFilterTrack');
     const scrollLeftBtn = document.getElementById('skillScrollLeft') as HTMLButtonElement | null;
     const scrollRightBtn = document.getElementById('skillScrollRight') as HTMLButtonElement | null;
+    const noMatchingTechHint = document.getElementById('noMatchingTechHint');
+    const projectsGrid = document.getElementById('projectsGrid');
     const projectItems = document.querySelectorAll<HTMLElement>('.project-grid-item');
     const visibleCountEl = document.getElementById('visibleProjectsCount');
+    const activeFilterChipsEl = document.getElementById('activeFilterChips');
     const noResultsAlert = document.getElementById('noResultsAlert');
     const resetFiltersBtn = document.getElementById('resetFiltersBtn');
 
     let currentSkill = '';
     let currentSearch = '';
+    let lastDirectMatchedPills: HTMLButtonElement[] = [];
 
     const normalizeSkillName = normalizeSkillKey;
+    const supportsScrollTimeline = CSS.supports('animation-timeline', 'scroll()');
+
+    const projectCards = Array.from(projectItems).map((item) => {
+      const title = item.dataset.title || '';
+      const tech = item.dataset.tech || '';
+      const summary = item.dataset.summary || '';
+      const rawTechs = tech.split(',').map((t) => t.trim()).filter(Boolean);
+      const techKeys = Array.from(new Set(rawTechs.map(normalizeSkillName)));
+      const expandedTechHaystack = rawTechs.map(buildSkillSearchHaystack).join(' ');
+      return {
+        item,
+        techKeys,
+        searchHaystack: `${title} ${summary} ${tech} ${expandedTechHaystack}`,
+      };
+    });
+
+    const trackPills = Array.from(skillPills)
+      .filter((pill) => Boolean(pill.dataset.skill))
+      .map((pill) => {
+        const name = pill.dataset.skill || '';
+        const key = pill.dataset.skillKey || normalizeSkillName(name);
+        const totalCount = Number(pill.dataset.totalCount || '0');
+        return {
+          pill,
+          name,
+          key,
+          totalCount,
+          haystack: buildSkillSearchHaystack(name),
+          countEl: pill.querySelector<HTMLElement>('.skill-pill-count'),
+        };
+      });
+
+    const trackSkillNames = trackPills.map((p) => p.name);
+
+    function syncUrlParams() {
+      const url = new URL(window.location.href);
+      if (currentSkill) {
+        url.searchParams.set('tech', currentSkill);
+        url.searchParams.set('skill', currentSkill);
+      } else {
+        url.searchParams.delete('tech');
+        url.searchParams.delete('skill');
+      }
+      if (currentSearch.trim()) {
+        url.searchParams.set('q', currentSearch.trim());
+      } else {
+        url.searchParams.delete('q');
+      }
+      window.history.replaceState({}, '', url.toString());
+    }
+
+    function updateShortcutHintVisibility() {
+      if (!searchShortcutHint) return;
+      const shouldHide = Boolean(currentSearch) || document.activeElement === searchInput;
+      searchShortcutHint.classList.toggle('d-none', shouldHide);
+      searchShortcutHint.classList.toggle('d-md-inline-flex', !shouldHide);
+    }
 
     function updateSkillScrollControls() {
       if (!skillTrack) return;
@@ -564,6 +728,13 @@ const skillList = mergedSkills;
       if (scrollLeftBtn) scrollLeftBtn.disabled = skillTrack.scrollLeft <= 1;
       if (scrollRightBtn) {
         scrollRightBtn.disabled = skillTrack.scrollLeft + skillTrack.clientWidth >= skillTrack.scrollWidth - 1;
+      }
+      if (!supportsScrollTimeline) {
+        skillTrack.classList.toggle('more-start', canScroll && skillTrack.scrollLeft > 1);
+        skillTrack.classList.toggle(
+          'more-end',
+          canScroll && skillTrack.scrollLeft + skillTrack.clientWidth < skillTrack.scrollWidth - 1
+        );
       }
     }
 
@@ -587,7 +758,7 @@ const skillList = mergedSkills;
       }
 
       if (
-        !CSS.supports('animation-timeline', 'scroll()') &&
+        !supportsScrollTimeline &&
         typeof IntersectionObserver !== 'undefined' &&
         skillTrack.firstElementChild &&
         skillTrack.lastElementChild
@@ -621,36 +792,160 @@ const skillList = mergedSkills;
       });
     }
 
-    function filterProjects() {
+    function renderActiveFilterChips() {
+      if (!activeFilterChipsEl) return;
+      activeFilterChipsEl.textContent = '';
+
+      const trimmedQuery = currentSearch.trim();
+      if (!currentSkill && !trimmedQuery) return;
+
+      if (currentSkill) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'active-filter-chip';
+        chip.setAttribute('aria-label', `Remove technology filter ${currentSkill}`);
+        chip.textContent = `tech: ${currentSkill} ×`;
+        chip.addEventListener('click', () => {
+          currentSkill = '';
+          const allPill = Array.from(skillPills).find((p) => p.dataset.skill === '') || null;
+          setActiveSkillPill(allPill);
+          syncUrlParams();
+          filterProjects();
+        }, { signal });
+        activeFilterChipsEl.appendChild(chip);
+      }
+
+      if (trimmedQuery) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'active-filter-chip';
+        chip.setAttribute('aria-label', `Clear search query ${trimmedQuery}`);
+        chip.textContent = `search: "${trimmedQuery}" ×`;
+        chip.addEventListener('click', () => {
+          searchInput.value = '';
+          currentSearch = '';
+          syncUrlParams();
+          filterProjects({ resetTrackScroll: true });
+          searchInput.focus();
+        }, { signal });
+        activeFilterChipsEl.appendChild(chip);
+      }
+
+      const resetAll = document.createElement('button');
+      resetAll.type = 'button';
+      resetAll.className = 'active-filter-reset';
+      resetAll.textContent = 'Reset all';
+      resetAll.addEventListener('click', () => {
+        resetAllFilters();
+      }, { signal });
+      activeFilterChipsEl.appendChild(resetAll);
+    }
+
+    function selectSkill(skillName: string, options?: { toggleOff?: boolean; scrollTrack?: boolean }) {
+      const targetKey = skillName ? normalizeSkillName(skillName) : '';
+      const currentKey = currentSkill ? normalizeSkillName(currentSkill) : '';
+
+      if (options?.toggleOff && targetKey && targetKey === currentKey) {
+        currentSkill = '';
+        const allPill = Array.from(skillPills).find((p) => p.dataset.skill === '') || null;
+        setActiveSkillPill(allPill);
+      } else if (!targetKey) {
+        currentSkill = '';
+        const allPill = Array.from(skillPills).find((p) => p.dataset.skill === '') || null;
+        setActiveSkillPill(allPill);
+      } else {
+        const match = trackPills.find((p) => p.key === targetKey);
+        if (match) {
+          currentSkill = match.name;
+          setActiveSkillPill(match.pill);
+          if (options?.scrollTrack) {
+            match.pill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+          }
+        } else {
+          currentSkill = skillName;
+          setActiveSkillPill(null);
+        }
+      }
+
+      syncUrlParams();
+      filterProjects();
+    }
+
+    function resetAllFilters() {
+      searchInput.value = '';
+      currentSearch = '';
+      currentSkill = '';
+      const allPill = Array.from(skillPills).find((p) => p.dataset.skill === '') || null;
+      setActiveSkillPill(allPill);
+      syncUrlParams();
+      filterProjects({ resetTrackScroll: true });
+    }
+
+    function filterProjects(options?: { resetTrackScroll?: boolean }) {
       let visibleCount = 0;
-      const searchTerms = currentSearch.trim().toLowerCase();
+      const tokenGroups = expandSearchTokens(currentSearch);
       const targetSkillKey = currentSkill ? normalizeSkillName(currentSkill) : '';
+      const searchTechCounts = new Map<string, number>();
 
-      projectItems.forEach((item) => {
-        const title = item.dataset.title || '';
-        const tech = item.dataset.tech || '';
-        const summary = item.dataset.summary || '';
-
-        const matchesSearch = !searchTerms || 
-          title.includes(searchTerms) || 
-          tech.includes(searchTerms) || 
-          summary.includes(searchTerms);
-
-        const techKeys = tech
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean)
-          .map(normalizeSkillName);
-
-        const matchesSkill = !targetSkillKey || techKeys.includes(targetSkillKey);
+      // Pass 1: filter project cards and tally tech counts across search-matching projects
+      for (const card of projectCards) {
+        const matchesSearch = matchesAllTokenGroups(card.searchHaystack, tokenGroups);
+        if (matchesSearch) {
+          for (const key of card.techKeys) {
+            searchTechCounts.set(key, (searchTechCounts.get(key) || 0) + 1);
+          }
+        }
+        const matchesSkill = !targetSkillKey || card.techKeys.includes(targetSkillKey);
 
         if (matchesSearch && matchesSkill) {
-          item.style.display = '';
+          card.item.style.display = '';
           visibleCount++;
         } else {
-          item.style.display = 'none';
+          card.item.style.display = 'none';
         }
-      });
+      }
+
+      // Pass 2: filter technology pills (direct match -> any-token match -> contextual project match)
+      lastDirectMatchedPills = [];
+      let visibleTrackPillCount = 0;
+
+      if (tokenGroups.length === 0) {
+        for (const tp of trackPills) {
+          tp.pill.classList.remove('d-none', 'is-zero-match');
+          if (tp.countEl) tp.countEl.textContent = String(tp.totalCount);
+          visibleTrackPillCount++;
+        }
+      } else {
+        const tier1 = trackPills.filter((tp) => matchesAllTokenGroups(tp.haystack, tokenGroups));
+        const tier2 = tier1.length > 0
+          ? []
+          : trackPills.filter((tp) => matchesAnyTokenGroup(tp.haystack, tokenGroups));
+        const directSet = new Set(tier1.length > 0 ? tier1 : tier2);
+        lastDirectMatchedPills = Array.from(directSet).map((tp) => tp.pill);
+
+        const chosenSet = directSet.size > 0
+          ? directSet
+          : new Set(trackPills.filter((tp) => (searchTechCounts.get(tp.key) || 0) > 0));
+
+        for (const tp of trackPills) {
+          const isSelected = Boolean(targetSkillKey && tp.key === targetSkillKey);
+          const isVisible = chosenSet.has(tp) || isSelected;
+          const matchingCount = searchTechCounts.get(tp.key) || 0;
+
+          tp.pill.classList.toggle('d-none', !isVisible);
+          tp.pill.classList.toggle('is-zero-match', matchingCount === 0 && !isSelected);
+          if (tp.countEl) tp.countEl.textContent = String(matchingCount);
+          if (isVisible) visibleTrackPillCount++;
+        }
+      }
+
+      noMatchingTechHint?.classList.toggle('d-none', visibleTrackPillCount > 0 || trackPills.length === 0);
+
+      if (options?.resetTrackScroll && skillTrack) {
+        skillTrack.scrollLeft = 0;
+      }
+      updateSkillScrollControls();
+      renderActiveFilterChips();
 
       if (visibleCountEl) {
         visibleCountEl.textContent = String(visibleCount);
@@ -663,62 +958,102 @@ const skillList = mergedSkills;
       if (clearSearchBtn) {
         clearSearchBtn.classList.toggle('d-none', !currentSearch);
       }
+      updateShortcutHintVisibility();
     }
 
     skillPills.forEach((pill) => {
       pill.addEventListener('click', () => {
-        setActiveSkillPill(pill);
-        currentSkill = pill.dataset.skill || '';
-
-        const url = new URL(window.location.href);
-        if (currentSkill) {
-          url.searchParams.set('tech', currentSkill);
-          url.searchParams.set('skill', currentSkill);
-        } else {
-          url.searchParams.delete('tech');
-          url.searchParams.delete('skill');
-        }
-        window.history.replaceState({}, '', url.toString());
-
-        filterProjects();
+        const skillName = pill.dataset.skill || '';
+        selectSkill(skillName, { toggleOff: Boolean(skillName) });
       }, { signal });
     });
 
+    projectsGrid?.addEventListener('click', (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const badge = target.closest<HTMLElement>('[data-tech-filter]');
+      if (!badge) return;
+      const skillName = badge.dataset.techFilter || '';
+      if (!skillName) return;
+
+      selectSkill(skillName, { toggleOff: true, scrollTrack: true });
+
+      if (skillFilterBar && skillFilterBar.getBoundingClientRect().top < 0) {
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        skillFilterBar.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+      }
+    }, { signal });
+
     searchInput.addEventListener('input', () => {
       currentSearch = searchInput.value;
-      const url = new URL(window.location.href);
-      if (currentSearch.trim()) {
-        url.searchParams.set('q', currentSearch.trim());
-      } else {
-        url.searchParams.delete('q');
+      syncUrlParams();
+      filterProjects({ resetTrackScroll: true });
+    }, { signal });
+
+    searchInput.addEventListener('focus', updateShortcutHintVisibility, { signal });
+    searchInput.addEventListener('blur', updateShortcutHintVisibility, { signal });
+
+    searchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        if (searchInput.value) {
+          event.preventDefault();
+          searchInput.value = '';
+          currentSearch = '';
+          syncUrlParams();
+          filterProjects({ resetTrackScroll: true });
+        } else {
+          searchInput.blur();
+        }
+        return;
       }
-      window.history.replaceState({}, '', url.toString());
-      filterProjects();
+
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (!currentSearch.trim()) {
+          searchInput.blur();
+          return;
+        }
+        const exactSkill = findExactMatchingSkill(currentSearch, trackSkillNames);
+        const targetSkill = exactSkill || (lastDirectMatchedPills.length === 1 ? lastDirectMatchedPills[0].dataset.skill || null : null);
+
+        if (targetSkill) {
+          searchInput.value = '';
+          currentSearch = '';
+          selectSkill(targetSkill, { scrollTrack: true });
+          if (skillTrack) skillTrack.scrollLeft = 0;
+        } else {
+          searchInput.blur();
+        }
+      }
+    }, { signal });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement ||
+        (active instanceof HTMLElement && active.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('dialog[open]')) return;
+
+      event.preventDefault();
+      searchInput.focus();
+      searchInput.select();
     }, { signal });
 
     clearSearchBtn?.addEventListener('click', () => {
       searchInput.value = '';
       currentSearch = '';
-      const url = new URL(window.location.href);
-      url.searchParams.delete('q');
-      window.history.replaceState({}, '', url.toString());
-      filterProjects();
+      syncUrlParams();
+      filterProjects({ resetTrackScroll: true });
       searchInput.focus();
     }, { signal });
 
-    resetFiltersBtn?.addEventListener('click', () => {
-      searchInput.value = '';
-      currentSearch = '';
-      currentSkill = '';
-      const allPill = Array.from(skillPills).find((p) => p.dataset.skill === '') || null;
-      setActiveSkillPill(allPill);
-      const url = new URL(window.location.href);
-      url.searchParams.delete('tech');
-      url.searchParams.delete('skill');
-      url.searchParams.delete('q');
-      window.history.replaceState({}, '', url.toString());
-      filterProjects();
-    }, { signal });
+    resetFiltersBtn?.addEventListener('click', resetAllFilters, { signal });
 
     const searchParams = new URLSearchParams(window.location.search);
     const initialSkillParam = searchParams.get('tech') || searchParams.get('skill');
@@ -745,6 +1080,8 @@ const skillList = mergedSkills;
 
     if (initialSkillParam || initialQueryParam) {
       filterProjects();
+    } else {
+      updateShortcutHintVisibility();
     }
   }
 

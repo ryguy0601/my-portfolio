@@ -6,6 +6,7 @@ import { supabase } from '../utils/supabase';
 import { ThemeService, themeStyle } from '../services/themeService';
 import { getBaseUrl, getAdminUrl } from '../utils/url';
 import { safeJsonForScript } from '../utils/text';
+import { getFaviconVersionHash } from '../utils/favicon';
 
 interface Props {
   title?: string;
@@ -33,6 +34,8 @@ const isProjectsActive = routePath === '/projects' || routePath.startsWith('/pro
 const isExperienceActive = routePath === '/experience';
 const isResumeActive = routePath === '/resume';
 const persistedTheme = await ThemeService.getTheme(supabase);
+const faviconVersion = getFaviconVersionHash(persistedTheme);
+const themeColor = persistedTheme['--body-bg'] || '#0c0d10';
 
 // Canonical/OG URLs. `Astro.site` is set in astro.config.mjs; the fallback is
 // the real production domain (it previously pointed at an unregistered host).
@@ -51,8 +54,10 @@ const socialImageUrl = /^https?:\/\//i.test(image)
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href={`${baseUrl}favicon.svg`} />
-    <link rel="icon" href={`${baseUrl}favicon.ico`} />
+    <link id="site-favicon-svg" rel="icon" type="image/svg+xml" href={`${baseUrl}favicon-dynamic.svg?v=${faviconVersion}`} />
+    <link rel="icon" href={`${baseUrl}favicon.ico`} sizes="any" />
+    <link rel="apple-touch-icon" href={`${baseUrl}apple-touch-icon.png`} />
+    <meta name="theme-color" content={themeColor} />
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>
     <meta name="description" content={description} />

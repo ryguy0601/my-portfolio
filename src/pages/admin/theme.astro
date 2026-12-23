@@ -176,6 +176,8 @@ const previewThemeStyle = Object.entries(theme).map(([key, value]) => `${key}: $
 </AdminLayout>
 
 <script>
+  import { buildFaviconDataUri } from '../../utils/favicon';
+
   let themeCleanup: (() => void) | null = null;
 
   function initAdminThemeEditor() {
@@ -194,6 +196,11 @@ const previewThemeStyle = Object.entries(theme).map(([key, value]) => `${key}: $
     const mutedSamples = document.querySelector<HTMLElement>('.preview-muted-samples');
     const canvas = document.querySelector<HTMLCanvasElement>('#preview-canvas');
     const saveState = document.querySelector<HTMLElement>('[data-save-state]');
+    const faviconLink = document.querySelector<HTMLLinkElement>('#site-favicon-svg');
+    const initialFaviconHref = faviconLink?.getAttribute('href') || '';
+    const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const initialThemeColor = themeColorMeta?.getAttribute('content') || '';
+    let isSubmitting = false;
     let animationFrame = 0;
     let canvasMode = 'particles';
     if (mutedSamples) preview.appendChild(mutedSamples);
@@ -255,6 +262,21 @@ const previewThemeStyle = Object.entries(theme).map(([key, value]) => `${key}: $
       draw();
     };
     const readValue = (key: string) => form.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-theme-key="${key}"]`)?.value || '';
+    const syncFaviconPreview = () => {
+      const currentTheme: Record<string, string> = {
+        '--color-primary': readValue('--color-primary'),
+        '--color-secondary': readValue('--color-secondary'),
+        '--body-bg': readValue('--body-bg'),
+        '--card-bg': readValue('--card-bg'),
+        '--card-border-color': readValue('--card-border-color'),
+        '--body-color': readValue('--body-color'),
+      };
+      if (faviconLink) faviconLink.href = buildFaviconDataUri(currentTheme);
+      if (themeColorMeta && currentTheme['--body-bg']) {
+        themeColorMeta.content = currentTheme['--body-bg'];
+      }
+    };
+    form.addEventListener('submit', () => { isSubmitting = true; }, { signal });
     const syncGradient = (key: string) => {
       const control = form.querySelector<HTMLElement>(`[data-gradient-preview="${key}"]`)?.closest('.theme-gradient-input');
       const colorWithAlpha = (part: 'start' | 'end', fallback: string) => {
@@ -381,6 +403,7 @@ const previewThemeStyle = Object.entries(theme).map(([key, value]) => `${key}: $
         if (commit) {
           writePickerValue(normalized);
           if (picker.dataset.customKey) setPreviewToken(picker.dataset.customKey, normalized);
+          syncFaviconPreview();
         }
       };
       const updateFromPointer = (event: MouseEvent, target: HTMLElement, mode: 'saturation' | 'hue') => {
@@ -441,6 +464,7 @@ const previewThemeStyle = Object.entries(theme).map(([key, value]) => `${key}: $
       if (input.dataset.rangeKey) { const valueInput = form.querySelector<HTMLInputElement>(`[data-range-value="${input.dataset.rangeKey}"]`); if (valueInput) valueInput.value = `${input.value}px`; }
       if (input.dataset.gradientKey) syncGradient(input.dataset.gradientKey);
       syncPreview();
+      syncFaviconPreview();
       if (saveState) saveState.textContent = 'Unsaved changes';
     }, { signal }));
     document.querySelectorAll<HTMLButtonElement>('[data-theme-preset]').forEach((button) => button.addEventListener('click', () => {
@@ -456,6 +480,7 @@ const previewThemeStyle = Object.entries(theme).map(([key, value]) => `${key}: $
         if (key.startsWith('--gradient-')) setGradientControls(key, value);
       });
       syncPreview();
+      syncFaviconPreview();
       if (saveState) saveState.textContent = `${button.textContent?.trim()} selected`;
     }, { signal }));
     syncPreview();
@@ -464,6 +489,10 @@ const previewThemeStyle = Object.entries(theme).map(([key, value]) => `${key}: $
     themeCleanup = () => {
       cancelAnimationFrame(animationFrame);
       animationFrame = 0;
+      if (!isSubmitting) {
+        if (faviconLink && initialFaviconHref) faviconLink.setAttribute('href', initialFaviconHref);
+        if (themeColorMeta && initialThemeColor) themeColorMeta.setAttribute('content', initialThemeColor);
+      }
       controller.abort();
     };
   }
