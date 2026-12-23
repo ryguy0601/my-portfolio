@@ -258,7 +258,6 @@ body,
   color: var(--body-color);
   border-color: var(--card-border-color);
   transition: border-color var(--transition-interactive), background-color var(--transition-interactive);
-  overflow-x: auto;
 
   &:hover {
     background-color: rgba(var(--card-bg-rgb, 20, 22, 27), 0.78) !important;

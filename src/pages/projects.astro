@@ -126,26 +126,45 @@ const skillList = mergedSkills;
 
         <!-- Skill Filter Buttons -->
         {skillList.length > 0 && (
-          <div class="d-flex flex-wrap align-items-center gap-2">
+          <div class="skill-filter-bar d-flex align-items-center gap-2" role="region" aria-label="Filter projects by technology">
             <button 
               type="button" 
-              class="btn btn-sm rounded-1 px-3 py-1 font-monospace skill-pill active" 
+              class="btn btn-sm rounded-1 px-3 py-1 font-monospace skill-pill flex-shrink-0 text-nowrap active" 
               data-skill=""
               aria-pressed="true"
             >
               All ({allProjects.length})
             </button>
-            {skillList.map((skill) => (
-              <button 
-                type="button" 
-                class="btn btn-sm rounded-1 px-2 py-1 font-monospace skill-pill text-light d-inline-flex align-items-center gap-2" 
-                data-skill={skill.name}
-                aria-pressed="false"
-              >
-                <img src={skill.iconUrl} alt="" class="skill-pill-icon" width="13" height="13" loading="lazy" />
-                <span>{skill.name}</span>
-              </button>
-            ))}
+            <button
+              type="button"
+              id="skillScrollLeft"
+              class="btn btn-sm skill-scroll-btn flex-shrink-0"
+              aria-label="Scroll technologies left"
+              disabled
+            >
+              <i class="bi bi-chevron-left" aria-hidden="true"></i>
+            </button>
+            <div id="skillFilterTrack" class="skill-filter-track flex-grow-1 d-flex flex-nowrap align-items-center gap-2">
+              {skillList.map((skill) => (
+                <button 
+                  type="button" 
+                  class="btn btn-sm rounded-1 px-2 py-1 font-monospace skill-pill text-light d-inline-flex align-items-center gap-2 flex-shrink-0 text-nowrap" 
+                  data-skill={skill.name}
+                  aria-pressed="false"
+                >
+                  <img src={skill.iconUrl} alt="" class="skill-pill-icon" width="13" height="13" loading="lazy" />
+                  <span>{skill.name}</span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              id="skillScrollRight"
+              class="btn btn-sm skill-scroll-btn flex-shrink-0"
+              aria-label="Scroll technologies right"
+            >
+              <i class="bi bi-chevron-right" aria-hidden="true"></i>
+            </button>
           </div>
         )}
 
@@ -269,9 +288,137 @@ const skillList = mergedSkills;
   </div>
 </Layout>
 
+<style is:global>
+  @property --skill-fade-start {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @property --skill-fade-end {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+  }
+
+  @keyframes skill-reveal-fade-start {
+    to {
+      --skill-fade-start: var(--fade-size);
+    }
+  }
+
+  @keyframes skill-hide-fade-end {
+    from {
+      --skill-fade-end: var(--fade-size);
+    }
+  }
+</style>
+
 <style>
   .projects-grid-page {
     background-color: transparent;
+  }
+
+  .skill-filter-bar {
+    min-width: 0;
+  }
+
+  .skill-filter-track {
+    --fade-size: 2.25rem;
+    --fade-dir: right;
+    --fade-start-pos: 0;
+    --fade-end-pos: 100%;
+    --scrollbar-thumb: var(--color-text-muted-dark, #8b8b96);
+    --scrollbar-track: var(--projects-control-bg, #14161b);
+
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: 2.5rem;
+    padding: 0.25rem 0.125rem 0.5rem;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    transition: --skill-fade-start 0.2s ease, --skill-fade-end 0.2s ease;
+
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--skill-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--skill-fade-end) 100% no-repeat no-clip;
+
+    &:dir(rtl) {
+      --fade-dir: left;
+      --fade-start-pos: 100%;
+      --fade-end-pos: 0;
+    }
+
+    &.more-start {
+      --skill-fade-start: var(--fade-size);
+    }
+
+    &.more-end {
+      --skill-fade-end: var(--fade-size);
+    }
+  }
+
+  @supports (animation-timeline: scroll()) {
+    .skill-filter-track {
+      animation: skill-reveal-fade-start linear both, skill-hide-fade-end linear both;
+      animation-timeline: scroll(self inline);
+      animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+      transition: none;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    .skill-filter-track {
+      --scrollbar-thumb: #ffffff;
+      --scrollbar-track: #000000;
+    }
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .skill-filter-track {
+      scrollbar-width: auto;
+    }
+
+    .skill-filter-track::-webkit-scrollbar {
+      height: 6px;
+    }
+
+    .skill-filter-track::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 999px;
+    }
+
+    .skill-filter-track::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+      border-radius: 999px;
+    }
+  }
+
+  .skill-scroll-btn {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0 0.45rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-xs, 4px);
+    border: 1px solid var(--card-border-color);
+    background: var(--projects-control-bg, var(--card-bg));
+    color: var(--color-text-muted-light);
+    transition: border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+
+    &:hover:not(:disabled) {
+      border-color: var(--color-secondary);
+      color: var(--body-color);
+    }
+
+    &:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
   }
 
   .project-search-addon {
@@ -373,13 +520,32 @@ const skillList = mergedSkills;
 <script>
   import { normalizeSkillKey } from '../utils/skills';
 
+  let projectsFilterController: AbortController | null = null;
+  let skillTrackResizeObserver: ResizeObserver | null = null;
+  let skillTrackIntersectionObserver: IntersectionObserver | null = null;
+
+  function teardownProjectsGridFilter() {
+    projectsFilterController?.abort();
+    projectsFilterController = null;
+    skillTrackResizeObserver?.disconnect();
+    skillTrackResizeObserver = null;
+    skillTrackIntersectionObserver?.disconnect();
+    skillTrackIntersectionObserver = null;
+  }
+
   function setupProjectsGridFilter() {
     const searchInput = document.getElementById('projectSearchInput') as HTMLInputElement;
-    if (!searchInput || searchInput.dataset.filterBound) return;
-    searchInput.dataset.filterBound = '1';
+    if (!searchInput) return;
+
+    teardownProjectsGridFilter();
+    projectsFilterController = new AbortController();
+    const { signal } = projectsFilterController;
 
     const clearSearchBtn = document.getElementById('clearSearchBtn');
     const skillPills = document.querySelectorAll<HTMLButtonElement>('.skill-pill');
+    const skillTrack = document.getElementById('skillFilterTrack');
+    const scrollLeftBtn = document.getElementById('skillScrollLeft') as HTMLButtonElement | null;
+    const scrollRightBtn = document.getElementById('skillScrollRight') as HTMLButtonElement | null;
     const projectItems = document.querySelectorAll<HTMLElement>('.project-grid-item');
     const visibleCountEl = document.getElementById('visibleProjectsCount');
     const noResultsAlert = document.getElementById('noResultsAlert');
@@ -389,6 +555,71 @@ const skillList = mergedSkills;
     let currentSearch = '';
 
     const normalizeSkillName = normalizeSkillKey;
+
+    function updateSkillScrollControls() {
+      if (!skillTrack) return;
+      const canScroll = skillTrack.scrollWidth > skillTrack.clientWidth + 2;
+      scrollLeftBtn?.classList.toggle('d-none', !canScroll);
+      scrollRightBtn?.classList.toggle('d-none', !canScroll);
+      if (scrollLeftBtn) scrollLeftBtn.disabled = skillTrack.scrollLeft <= 1;
+      if (scrollRightBtn) {
+        scrollRightBtn.disabled = skillTrack.scrollLeft + skillTrack.clientWidth >= skillTrack.scrollWidth - 1;
+      }
+    }
+
+    if (skillTrack) {
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const scrollStep = (direction: number) => {
+        const distance = Math.max(180, Math.round(skillTrack.clientWidth * 0.7));
+        skillTrack.scrollBy({
+          left: direction * distance,
+          behavior: reducedMotion ? 'auto' : 'smooth',
+        });
+      };
+
+      scrollLeftBtn?.addEventListener('click', () => scrollStep(-1), { signal });
+      scrollRightBtn?.addEventListener('click', () => scrollStep(1), { signal });
+      skillTrack.addEventListener('scroll', updateSkillScrollControls, { passive: true, signal });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        skillTrackResizeObserver = new ResizeObserver(updateSkillScrollControls);
+        skillTrackResizeObserver.observe(skillTrack);
+      }
+
+      if (
+        !CSS.supports('animation-timeline', 'scroll()') &&
+        typeof IntersectionObserver !== 'undefined' &&
+        skillTrack.firstElementChild &&
+        skillTrack.lastElementChild
+      ) {
+        const first = skillTrack.firstElementChild;
+        const last = skillTrack.lastElementChild;
+        skillTrackIntersectionObserver = new IntersectionObserver(
+          (entries) => {
+            for (const { target, intersectionRatio } of entries) {
+              if (target === first) {
+                skillTrack.classList.toggle('more-start', intersectionRatio < 1);
+              } else if (target === last) {
+                skillTrack.classList.toggle('more-end', intersectionRatio < 1);
+              }
+            }
+          },
+          { root: skillTrack, threshold: 1, rootMargin: '1px' }
+        );
+        skillTrackIntersectionObserver.observe(first);
+        skillTrackIntersectionObserver.observe(last);
+      }
+
+      updateSkillScrollControls();
+    }
+
+    function setActiveSkillPill(activePill: HTMLButtonElement | null) {
+      skillPills.forEach((p) => {
+        const isActive = p === activePill;
+        p.classList.toggle('active', isActive);
+        p.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+    }
 
     function filterProjects() {
       let visibleCount = 0;
@@ -436,12 +667,7 @@ const skillList = mergedSkills;
 
     skillPills.forEach((pill) => {
       pill.addEventListener('click', () => {
-        skillPills.forEach((p) => {
-          p.classList.remove('active');
-          p.setAttribute('aria-pressed', 'false');
-        });
-        pill.classList.add('active');
-        pill.setAttribute('aria-pressed', 'true');
+        setActiveSkillPill(pill);
         currentSkill = pill.dataset.skill || '';
 
         const url = new URL(window.location.href);
@@ -455,10 +681,10 @@ const skillList = mergedSkills;
         window.history.replaceState({}, '', url.toString());
 
         filterProjects();
-      });
+      }, { signal });
     });
 
-    searchInput?.addEventListener('input', () => {
+    searchInput.addEventListener('input', () => {
       currentSearch = searchInput.value;
       const url = new URL(window.location.href);
       if (currentSearch.trim()) {
@@ -468,40 +694,37 @@ const skillList = mergedSkills;
       }
       window.history.replaceState({}, '', url.toString());
       filterProjects();
-    });
+    }, { signal });
 
     clearSearchBtn?.addEventListener('click', () => {
-      if (searchInput) {
-        searchInput.value = '';
-        currentSearch = '';
-        const url = new URL(window.location.href);
-        url.searchParams.delete('q');
-        window.history.replaceState({}, '', url.toString());
-        filterProjects();
-        searchInput.focus();
-      }
-    });
+      searchInput.value = '';
+      currentSearch = '';
+      const url = new URL(window.location.href);
+      url.searchParams.delete('q');
+      window.history.replaceState({}, '', url.toString());
+      filterProjects();
+      searchInput.focus();
+    }, { signal });
 
     resetFiltersBtn?.addEventListener('click', () => {
-      if (searchInput) searchInput.value = '';
+      searchInput.value = '';
       currentSearch = '';
       currentSkill = '';
-      skillPills.forEach((p) => {
-        p.classList.toggle('active', p.dataset.skill === '');
-      });
+      const allPill = Array.from(skillPills).find((p) => p.dataset.skill === '') || null;
+      setActiveSkillPill(allPill);
       const url = new URL(window.location.href);
       url.searchParams.delete('tech');
       url.searchParams.delete('skill');
       url.searchParams.delete('q');
       window.history.replaceState({}, '', url.toString());
       filterProjects();
-    });
+    }, { signal });
 
     const searchParams = new URLSearchParams(window.location.search);
     const initialSkillParam = searchParams.get('tech') || searchParams.get('skill');
     const initialQueryParam = searchParams.get('q');
 
-    if (initialQueryParam && searchInput) {
+    if (initialQueryParam) {
       searchInput.value = initialQueryParam;
       currentSearch = initialQueryParam;
     }
@@ -512,9 +735,9 @@ const skillList = mergedSkills;
         (p) => p.dataset.skill && normalizeSkillName(p.dataset.skill) === targetKey
       );
       if (matchingPill) {
-        skillPills.forEach((p) => p.classList.remove('active'));
-        matchingPill.classList.add('active');
+        setActiveSkillPill(matchingPill);
         currentSkill = matchingPill.dataset.skill || '';
+        matchingPill.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
       } else {
         currentSkill = initialSkillParam;
       }
@@ -525,5 +748,6 @@ const skillList = mergedSkills;
     }
   }
 
+  document.addEventListener('astro:before-swap', teardownProjectsGridFilter);
   document.addEventListener('astro:page-load', setupProjectsGridFilter);
 </script>

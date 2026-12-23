@@ -11,7 +11,8 @@ export interface TechInfo {
  * Maps technology names to icons:
  * - Prefix with "bi:" for Bootstrap Icons
  * - Prefix with "devicon:" for Devicon (uses monochrome -plain variants)
- * - Standard slugs default to Simple Icons
+ * - Prefix with "si14:" for Simple Icons v14 (for icons added/renamed after v11)
+ * - Standard slugs default to Simple Icons v11
  */
 export const techIconMap: Record<string, string> = {
   // ==========================================
@@ -21,11 +22,15 @@ export const techIconMap: Record<string, string> = {
   'csharp': 'csharp',
   'dotnet': 'dotnet',
   '.net': 'dotnet',
+  '.net 6': 'dotnet',
   '.net core': 'dotnet',
   'dotnet core': 'dotnet',
   'asp.net': 'dotnet',
   'asp.net core': 'dotnet',
+  'asp.net core 6 mvc': 'dotnet',
+  'asp.net mvc': 'dotnet',
   'blazor': 'blazor',
+  'signalr': 'bi:broadcast',
   'azure': 'microsoftazure',
   'microsoft azure': 'microsoftazure',
   'azure devops': 'azuredevops',
@@ -41,6 +46,13 @@ export const techIconMap: Record<string, string> = {
   'vscode': 'visualstudiocode',
   'windows': 'windows',
   'active directory': 'windows',
+  'active directory (ldap)': 'bi:diagram-3',
+  'ldap': 'bi:diagram-3',
+  'iis / windows server': 'bi:hdd-stack',
+  'windows gdi print spooler': 'bi:printer',
+  'dymo label printing': 'bi:tags',
+  'epplus': 'bi:file-earmark-spreadsheet',
+  'smtp / icalendar (.ics)': 'bi:envelope-at',
 
   // ==========================================
   // Enterprise & IT Service Management (ITSM)
@@ -94,6 +106,7 @@ export const techIconMap: Record<string, string> = {
   'less': 'less',
   'postcss': 'postcss',
   'bootstrap': 'bootstrap',
+  'bootstrap 5': 'bootstrap',
   'tailwind': 'tailwindcss',
   'tailwindcss': 'tailwindcss',
   'tailwind css': 'tailwindcss',
@@ -188,7 +201,7 @@ export const techIconMap: Record<string, string> = {
   'drizzle': 'drizzle',
   'entity framework': 'dotnet',
   'ef core': 'dotnet',
-  'typeorm': 'typeorm',
+  'typeorm': 'si14:typeorm',
   'cassandra': 'apachecassandra',
   'couchdb': 'apachecouchdb',
   'neo4j': 'neo4j',
@@ -224,9 +237,9 @@ export const techIconMap: Record<string, string> = {
   'netlify': 'netlify',
   'heroku': 'heroku',
   'digitalocean': 'digitalocean',
-  'linode': 'linode',
+  'linode': 'si14:akamai',
   'render': 'render',
-  'fly.io': 'flydotio',
+  'fly.io': 'si14:flydotio',
   'nginx': 'nginx',
   'apache': 'apache',
   'caddy': 'caddy',
@@ -249,18 +262,38 @@ export const techIconMap: Record<string, string> = {
   'turborepo': 'turborepo',
   'nuget': 'nuget',
   'processing': 'processingfoundation',
-  'hyprland': 'archlinux',
+  'hyprland': 'si14:hyprland',
+  'wayland/hyprland': 'si14:hyprland',
   'quickshell': 'qt',
   'webassembly': 'webassembly',
   'wasm': 'webassembly',
   'recharts': 'react',
-  'lucide': 'lucide',
+  'chart.js': 'chartdotjs',
+  'chartjs': 'chartdotjs',
+  'flatpickr': 'bi:calendar3',
+  'pdf.js': 'bi:file-earmark-pdf',
+  'qrcode.js': 'bi:qr-code',
+  'html5-qrcode': 'bi:qr-code-scan',
+  'qr code api': 'bi:qr-code',
+  'lucide': 'si14:lucide',
   'totp': 'bi:shield-lock',
   '2fa': 'bi:shield-lock',
+  'totp / 2fa': 'bi:shield-lock',
   'jwt': 'jsonwebtokens',
   'genetic algorithms': 'bi:cpu',
   'reinforcement learning': 'pytorch',
+  'deep q-learning': 'pytorch',
   'ai': 'bi:cpu',
+  'github copilot': 'githubcopilot',
+  'copilot': 'githubcopilot',
+  'antigravity': 'bi:rocket-takeoff',
+  'batchfile': 'bi:terminal-fill',
+  'dom manipulation': 'bi:braces',
+  'gui': 'bi:window-desktop',
+  'manifest v3': 'bi:puzzle',
+  'procfile': 'bi:file-earmark-code',
+  'visual regression': 'bi:eye',
+  'webp api': 'bi:image',
   'composer': 'composer',
   'pip': 'pypi',
   'pypi': 'pypi',
@@ -295,9 +328,11 @@ export const techIconMap: Record<string, string> = {
   'gpt': 'openai',
   'anthropic': 'anthropic',
   'claude': 'anthropic',
-  'ollama': 'ollama',
-  'huggingface': 'huggingface',
-  'hugging face': 'huggingface',
+  'ollama': 'si14:ollama',
+  'ollama / lm studio': 'si14:ollama',
+  'lm studio': 'si14:ollama',
+  'huggingface': 'si14:huggingface',
+  'hugging face': 'si14:huggingface',
   'pytorch': 'pytorch',
   'tensorflow': 'tensorflow',
   'keras': 'keras',
@@ -306,7 +341,7 @@ export const techIconMap: Record<string, string> = {
   'numpy': 'numpy',
   'scipy': 'scipy',
   'jupyter': 'jupyter',
-  'langchain': 'langchain',
+  'langchain': 'si14:langchain',
 
   // ==========================================
   // Design, Collaboration & CMS
@@ -407,7 +442,13 @@ export const techIconMap: Record<string, string> = {
  */
 export function getTechInfo(techName: string): TechInfo {
   const clean = techName.trim().toLowerCase();
-  const entry = techIconMap[clean] || 'bi:code-square';
+  const versionStripped = clean.replace(/\s+v?\d+(?:\.\d+)*$/, '').trim();
+  const primaryPart = clean.split('/')[0].trim();
+  const entry =
+    techIconMap[clean] ||
+    techIconMap[versionStripped] ||
+    techIconMap[primaryPart] ||
+    'bi:code-square';
 
   // 1. Embedded Data URI
   if (entry.startsWith('data:')) {
@@ -441,7 +482,18 @@ export function getTechInfo(techName: string): TechInfo {
     };
   }
 
-  // 4. Simple Icons (default)
+  // 4. Simple Icons v14 (`si14:<slug>`)
+  if (entry.startsWith('si14:')) {
+    const slug = entry.slice(5);
+    return {
+      name: techName.trim(),
+      hasIcon: true,
+      source: 'simple-icons',
+      iconUrl: `https://cdn.jsdelivr.net/npm/simple-icons@v14/icons/${slug}.svg`,
+    };
+  }
+
+  // 5. Simple Icons v11 (default)
   const slug = entry.replace('si:', '');
   return {
     name: techName.trim(),

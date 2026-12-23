@@ -473,6 +473,9 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
     border: 1px solid var(--projects-card-border, var(--card-border-color)) !important;
     color: var(--body-color);
   }
+  .detail-glass-card:not(.project-window-frame) {
+    overflow: visible;
+  }
 
   .project-detail-wrapper .border-secondary {
     border-color: var(--card-border-color) !important;
@@ -667,12 +670,16 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
   }
 
   .markdown-content pre {
+    --scrollbar-thumb: var(--color-text-muted-dark, #8b8b96);
+    --scrollbar-track: rgba(var(--body-bg-rgb), 0.92);
     background: rgba(var(--body-bg-rgb), 0.92);
     border: 1px solid var(--card-border-color);
     border-radius: var(--radius-md);
     padding: 1rem;
     margin: 1.2rem 0;
     overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 
   .markdown-content pre code {
@@ -763,10 +770,49 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
   }
 
   .markdown-content table {
+    --scrollbar-thumb: var(--color-text-muted-dark, #8b8b96);
+    --scrollbar-track: rgba(var(--body-bg-rgb), 0.75);
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
     width: 100%;
     margin: 1.2rem 0;
     border-collapse: collapse;
     font-size: 0.9rem;
+  }
+
+  @media (prefers-contrast: more) {
+    .markdown-content pre,
+    .markdown-content table {
+      --scrollbar-thumb: #ffffff;
+      --scrollbar-track: #000000;
+    }
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .markdown-content pre,
+    .markdown-content table {
+      scrollbar-width: auto;
+    }
+
+    .markdown-content pre::-webkit-scrollbar,
+    .markdown-content table::-webkit-scrollbar {
+      height: 6px;
+    }
+
+    .markdown-content pre::-webkit-scrollbar-thumb,
+    .markdown-content table::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 999px;
+    }
+
+    .markdown-content pre::-webkit-scrollbar-track,
+    .markdown-content table::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+      border-radius: 999px;
+    }
   }
 
   .markdown-content th,
