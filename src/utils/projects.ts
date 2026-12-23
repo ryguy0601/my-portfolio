@@ -68,16 +68,26 @@ export function extractFolderAndFilenames(imagePaths: string[] | null | undefine
     return { folder: '', filenames: [''] };
   }
 
-  const firstFile = imagePaths[0] || '';
-  const lastSlashIndex = firstFile.lastIndexOf('/');
-
-  if (lastSlashIndex !== -1) {
-    const folder = firstFile.substring(0, lastSlashIndex);
-    const filenames = imagePaths.map((p: string) => p.substring(lastSlashIndex + 1));
-    return { folder, filenames: filenames.length > 0 ? filenames : [''] };
+  const cleaned = imagePaths.map((p) => String(p || '').trim()).filter(Boolean);
+  if (cleaned.length === 0) {
+    return { folder: '', filenames: [''] };
   }
 
-  return { folder: '', filenames: imagePaths.length > 0 ? [...imagePaths] : [''] };
+  const firstSlash = cleaned[0].lastIndexOf('/');
+  if (firstSlash === -1) {
+    return { folder: '', filenames: cleaned };
+  }
+
+  // Only extract a folder prefix when EVERY path shares the exact same directory prefix.
+  const candidatePrefix = cleaned[0].substring(0, firstSlash + 1);
+  const allSharePrefix = cleaned.every((p) => p.startsWith(candidatePrefix));
+  if (!allSharePrefix) {
+    return { folder: '', filenames: cleaned };
+  }
+
+  const folder = firstSlash === 0 ? '/' : cleaned[0].substring(0, firstSlash);
+  const filenames = cleaned.map((p) => p.substring(candidatePrefix.length));
+  return { folder, filenames: filenames.length > 0 ? filenames : [''] };
 }
 
 // Re-export README service methods for backward compatibility and clean modularity

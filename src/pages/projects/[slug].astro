@@ -8,7 +8,7 @@ import NoImagePlaceholder from '../../components/NoImagePlaceholder.astro';
 import { supabase } from '../../utils/supabase';
 import { getBaseUrl } from '../../utils/url';
 import { parseProjectImages, isReadmeUrl, fetchReadmeMarkdown } from '../../utils/projects';
-import { splitLines, splitCommaList } from '../../utils/text';
+import { splitLines, splitCommaList, safeHttpUrl } from '../../utils/text';
 import { renderMarkdownSafe } from '../../utils/sanitize';
 import { GitHubProjectsService } from '../../services/githubProjectsService';
 import { PortfolioDataService } from '../../services/portfolioDataService';
@@ -60,15 +60,19 @@ if (!slug) {
   }
 }
 
+if (notFound || !project) {
+  Astro.response.status = 404;
+}
+
 // Compute Previous and Next project links for bottom navigation
 let prevProject: any = null;
 let nextProject: any = null;
 if (project && allProjectsList.length > 1) {
   const currentIndex = allProjectsList.findIndex(
     (p) =>
-      p.slug === project.slug ||
+      (Boolean(project.slug) && p.slug === project.slug) ||
       String(p.id) === String(project.id) ||
-      (p.repo_name && p.repo_name === project.repo_name)
+      (Boolean(project.repo_name) && p.repo_name === project.repo_name)
   );
 
   if (currentIndex !== -1) {
@@ -222,14 +226,18 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
                         {images.map((imgPath: string, idx: number) => (
                           <div class={`carousel-item w-100 h-100 ${idx === 0 ? 'active' : ''}`}>
                             <div class="h-100 w-100 d-flex align-items-center justify-content-center p-2 p-md-3">
+                            <button
+                              type="button"
+                              class="carousel-zoom-btn border-0 bg-transparent p-0 w-100 h-100 d-flex align-items-center justify-content-center"
+                              aria-label={`Enlarge ${project.title} screenshot ${idx + 1} of ${images.length}`}
+                            >
                               <img 
                                 src={imgPath} 
                                 class="d-block w-100 h-100 object-fit-contain rounded-2 carousel-zoom-img" 
                                 alt={`${project.title} screenshot ${idx + 1}`}
                                 loading={idx === 0 ? 'eager' : 'lazy'} 
-                                role="button"
-                                title="Click to enlarge"
                               />
+                            </button>
                             </div>
                           </div>
                         ))}
@@ -289,9 +297,9 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
                     <div class="font-monospace text-muted small mb-3 tracking-wider">DEPLOYMENT & REPO</div>
                     
                     <div class="d-flex flex-column flex-sm-row gap-2">
-                      {project.live_url ? (
+                      {safeHttpUrl(project.live_url) ? (
                         <a 
-                          href={project.live_url} 
+                          href={safeHttpUrl(project.live_url)} 
                           target="_blank" 
                           rel="noopener noreferrer" 
                           class="btn btn-primary flex-fill d-inline-flex align-items-center justify-content-center gap-2 py-2 px-3 shadow"
@@ -307,9 +315,9 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
                         </button>
                       )}
 
-                      {project.github_url && (
+                      {safeHttpUrl(project.github_url) && (
                         <a 
-                          href={project.github_url} 
+                          href={safeHttpUrl(project.github_url)} 
                           target="_blank" 
                           rel="noopener noreferrer" 
                           class="btn btn-outline-secondary flex-fill d-inline-flex align-items-center justify-content-center gap-2 py-2 px-3 custom-github-btn"
@@ -405,14 +413,13 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
           )}
 
           <!-- Image Lightbox Modal -->
-          <div id="imageLightboxModal" class="lightbox-modal" role="dialog" aria-modal="true" aria-hidden="true" tabindex="-1">
-            <div class="lightbox-backdrop"></div>
+          <dialog id="imageLightboxModal" class="lightbox-dialog p-0 border-0 bg-transparent" aria-label="Expanded screenshot preview" {...({ closedby: 'any' } as any)}>
             <div class="lightbox-content">
-              <button type="button" class="lightbox-close-btn" aria-label="Close fullscreen preview">&times;</button>
+              <button type="button" class="lightbox-close-btn" id="lightboxCloseBtn" aria-label="Close fullscreen preview">&times;</button>
               <img id="lightboxImage" src="" alt="Expanded preview" class="lightbox-img shadow-2xl" />
               <div id="lightboxCaption" class="lightbox-caption font-monospace small text-center text-muted mt-2"></div>
             </div>
-          </div>
+          </dialog>
 
         </div>
       </div>
@@ -854,43 +861,31 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
     transform: scale(1.015);
   }
 
-  /* Image Lightbox Modal */
-  .lightbox-modal {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100vw;
-    height: 100vh;
-    z-index: 99999;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.25s ease;
+  /* Image Lightbox Modal (Native <dialog>) */
+  .lightbox-dialog {
+    max-width: 94vw;
+    max-height: 94vh;
+    margin: auto;
+    overflow: auto;
   }
-  .lightbox-modal.active {
-    opacity: 1;
-    pointer-events: auto;
+  .lightbox-dialog:modal {
+    overscroll-behavior: contain;
   }
-  .lightbox-backdrop {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
+  .lightbox-dialog::backdrop {
     background-color: rgba(5, 5, 10, 0.92);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
   .lightbox-content {
     position: relative;
-    z-index: 2;
     max-width: 92vw;
     max-height: 90vh;
     display: flex;
     flex-direction: column;
     align-items: center;
+    padding: 0.5rem;
   }
   .lightbox-img {
     max-width: 90vw;
@@ -945,72 +940,82 @@ const pageDescription = project?.summary ? String(project.summary).slice(0, 155)
       }
     });
 
+    // Explicitly initialize Bootstrap Carousel under ClientRouter and dispose on swap
+    const bootstrap = (window as any).bootstrap;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (bootstrap?.Carousel) {
+      const instance = bootstrap.Carousel.getOrCreateInstance(carouselEl, {
+        interval: reducedMotion ? false : 6500,
+      });
+      if (reducedMotion) instance.pause();
+      slugController?.signal.addEventListener('abort', () => {
+        try { instance.dispose(); } catch {}
+      }, { once: true });
+    }
+
     // Explicit click handler for thumbnail buttons
     thumbBtns.forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
+        e.stopPropagation();
         const targetIndex = parseInt(btn.getAttribute('data-bs-slide-to') || '0', 10);
         
         // Immediately highlight the clicked thumbnail
         updateActiveThumbnail(targetIndex);
 
         // Control Bootstrap carousel instance
-        const bootstrap = (window as any).bootstrap;
-        if (bootstrap && bootstrap.Carousel) {
+        if (bootstrap?.Carousel) {
           const carouselInstance = bootstrap.Carousel.getOrCreateInstance(carouselEl);
-          if (carouselInstance) {
-            carouselInstance.to(targetIndex);
-          }
+          carouselInstance?.to(targetIndex);
         }
       });
     });
   }
 
   function setupImageLightbox(signal: AbortSignal) {
-    const modal = document.getElementById('imageLightboxModal');
+    const modal = document.getElementById('imageLightboxModal') as HTMLDialogElement | null;
     const modalImg = document.getElementById('lightboxImage') as HTMLImageElement | null;
     const modalCaption = document.getElementById('lightboxCaption');
+    const closeBtn = document.getElementById('lightboxCloseBtn');
     if (!modal || !modalImg) return;
 
     const openLightbox = (src: string, alt: string) => {
       modalImg.src = src;
       modalImg.alt = alt;
       if (modalCaption) modalCaption.textContent = alt || '';
-      modal.classList.add('active');
-      modal.setAttribute('aria-hidden', 'false');
-      document.body.style.overflow = 'hidden';
+      if (!modal.open) modal.showModal();
+      closeBtn?.focus();
     };
 
-    const closeLightbox = () => {
-      modal.classList.remove('active');
-      modal.setAttribute('aria-hidden', 'true');
-      document.body.style.overflow = '';
-      setTimeout(() => {
-        if (!modal.classList.contains('active')) {
-          modalImg.src = '';
-        }
-      }, 250);
-    };
-
-    // Close on backdrop or close button click
-    modal.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement;
-      if (target.classList.contains('lightbox-backdrop') || target.classList.contains('lightbox-close-btn')) {
-        closeLightbox();
-      }
+    closeBtn?.addEventListener('click', () => {
+      modal.close();
     }, { signal });
 
-    // Close on ESC key
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && modal.classList.contains('active')) {
-        closeLightbox();
-      }
+    modal.addEventListener('close', () => {
+      modalImg.src = '';
     }, { signal });
 
-    // Attach to all zoomable carousel images
-    document.querySelectorAll<HTMLImageElement>('.carousel-zoom-img').forEach((img) => {
-      img.addEventListener('click', () => {
-        openLightbox(img.src, img.alt);
+    // Light-dismiss fallback for browsers without <dialog closedby="any">
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      let pressedOutside = false;
+      const isOutside = (e: PointerEvent) => {
+        const rect = modal.getBoundingClientRect();
+        return e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+      };
+      modal.addEventListener('pointerdown', (e) => {
+        pressedOutside = isOutside(e);
+      }, { signal });
+      modal.addEventListener('pointerup', (e) => {
+        if (pressedOutside && isOutside(e)) modal.close();
+        pressedOutside = false;
+      }, { signal });
+    }
+
+    // Attach to all zoomable carousel buttons
+    document.querySelectorAll<HTMLButtonElement>('.carousel-zoom-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const img = btn.querySelector<HTMLImageElement>('.carousel-zoom-img');
+        if (img) openLightbox(img.src, img.alt);
       }, { signal });
     });
   }

@@ -4,7 +4,7 @@ export interface TechInfo {
   name: string;
   hasIcon: boolean;
   iconUrl: string;
-  source?: 'simple-icons' | 'bootstrap-icons' | 'devicon';
+  source?: 'simple-icons' | 'bootstrap-icons' | 'devicon' | 'data-uri';
 }
 
 /**
@@ -254,19 +254,10 @@ export const techIconMap: Record<string, string> = {
   'webassembly': 'webassembly',
   'wasm': 'webassembly',
   'recharts': 'react',
-  'tailwind': 'tailwindcss',
-  'tailwindcss': 'tailwindcss',
-  'tailwind css': 'tailwindcss',
   'lucide': 'lucide',
   'totp': 'bi:shield-lock',
   '2fa': 'bi:shield-lock',
   'jwt': 'jsonwebtokens',
-  'maven': 'apachemaven',
-  'pillow': 'python',
-  'beautifulsoup': 'python',
-  'beautiful soup': 'python',
-  'bs4': 'python',
-  'tkinter': 'python',
   'genetic algorithms': 'bi:cpu',
   'reinforcement learning': 'pytorch',
   'ai': 'bi:cpu',
@@ -446,7 +437,7 @@ export function getTechInfo(techName: string): TechInfo {
       name: techName.trim(),
       hasIcon: true,
       source: 'devicon',
-      iconUrl: `https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/${iconPath}.svg`,
+      iconUrl: `https://cdn.jsdelivr.net/gh/devicons/devicon@v2.16.0/icons/${iconPath}.svg`,
     };
   }
 

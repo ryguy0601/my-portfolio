@@ -41,7 +41,9 @@ function getSigningKey(): string {
       'ADMIN_PASSWORD/ADMIN_MFA_SECRET. Set ADMIN_SESSION_SECRET to a long random value ' +
       'so rotating your password does not invalidate sessions unexpectedly.'
   );
-  return `portfolio-session:${password}:${mfa}`;
+  return createHmac('sha256', 'portfolio-session-v1')
+    .update(`${password}:${mfa}`)
+    .digest('hex');
 }
 
 function base64url(input: Buffer | string): string {
@@ -130,7 +132,7 @@ export function isAdminAuthenticated(cookies: CookieJar): boolean {
 export function setAdminSession(cookies: CookieJar): void {
   cookies.set(ADMIN_COOKIE_NAME, createAdminSessionToken(), {
     httpOnly: true,
-    secure: true,
+    secure: import.meta.env.PROD,
     sameSite: 'lax',
     path: '/',
     maxAge: SESSION_TTL_SECONDS
@@ -144,22 +146,67 @@ export function clearAdminSession(cookies: CookieJar): void {
   cookies.delete(ADMIN_COOKIE_NAME, { path: '/' });
 }
 
+const MFA_INIT_TTL_SECONDS = 30 * 60;
+const BASE32_SECRET_RE = /^[A-Z2-7]+=*$/i;
+
 /**
- * Stores the in-progress MFA enrolment secret server-side (in an httpOnly cookie)
- * so the setup QR code stays stable across re-renders and is never taken from the form.
+ * Stores the in-progress MFA enrolment secret server-side in a signed, expiring
+ * httpOnly cookie so the setup QR code stays stable across re-renders and
+ * cannot be forged or tampered with by the client.
  */
 export function setPendingMfaSecret(cookies: CookieJar, secret: string): void {
-  cookies.set(ADMIN_MFA_INIT_COOKIE, secret, {
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const payload = base64url(
+    JSON.stringify({
+      secret,
+      iat: issuedAt,
+      exp: issuedAt + MFA_INIT_TTL_SECONDS
+    })
+  );
+  cookies.set(ADMIN_MFA_INIT_COOKIE, `${payload}.${sign(payload)}`, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'lax',
+    secure: import.meta.env.PROD,
+    sameSite: 'strict',
     path: '/',
-    maxAge: 30 * 60
+    maxAge: MFA_INIT_TTL_SECONDS
   });
 }
 
 export function getPendingMfaSecret(cookies: CookieJar): string {
-  return cookies.get(ADMIN_MFA_INIT_COOKIE)?.value || '';
+  const token = cookies.get(ADMIN_MFA_INIT_COOKIE)?.value;
+  if (!token) return '';
+
+  const separator = token.lastIndexOf('.');
+  if (separator <= 0) return '';
+
+  const payload = token.slice(0, separator);
+  const providedSignature = token.slice(separator + 1);
+  if (!payload || !providedSignature) return '';
+
+  let expectedSignature: string;
+  try {
+    expectedSignature = sign(payload);
+  } catch {
+    return '';
+  }
+
+  const provided = Buffer.from(providedSignature);
+  const expected = Buffer.from(expectedSignature);
+  if (provided.length !== expected.length) return '';
+  if (!timingSafeEqual(provided, expected)) return '';
+
+  let parsed: { secret?: string; iat?: number; exp?: number };
+  try {
+    parsed = JSON.parse(fromBase64url(payload).toString('utf8'));
+  } catch {
+    return '';
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (typeof parsed.exp !== 'number' || parsed.exp <= nowSeconds) return '';
+  if (typeof parsed.secret !== 'string' || !BASE32_SECRET_RE.test(parsed.secret)) return '';
+
+  return parsed.secret;
 }
 
 export function clearPendingMfaSecret(cookies: CookieJar): void {
@@ -172,7 +219,20 @@ export function clearPendingMfaSecret(cookies: CookieJar): void {
  */
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 8;
+const LOGIN_MAX_ENTRIES = 1000;
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function pruneLoginAttempts(now: number): void {
+  if (loginAttempts.size <= 200) return;
+  for (const [key, entry] of loginAttempts.entries()) {
+    if (now > entry.resetAt) loginAttempts.delete(key);
+  }
+  while (loginAttempts.size > LOGIN_MAX_ENTRIES) {
+    const oldestKey = loginAttempts.keys().next().value;
+    if (oldestKey === undefined) break;
+    loginAttempts.delete(oldestKey);
+  }
+}
 
 export function getLoginThrottle(identifier: string): { blocked: boolean; retryAfterSeconds: number } {
   const entry = loginAttempts.get(identifier);
@@ -189,8 +249,9 @@ export function getLoginThrottle(identifier: string): { blocked: boolean; retryA
 }
 
 export function recordLoginFailure(identifier: string): void {
-  const entry = loginAttempts.get(identifier);
   const now = Date.now();
+  pruneLoginAttempts(now);
+  const entry = loginAttempts.get(identifier);
   if (!entry || now > entry.resetAt) {
     loginAttempts.set(identifier, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
     return;

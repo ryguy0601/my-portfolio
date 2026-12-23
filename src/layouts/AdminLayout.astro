@@ -44,42 +44,44 @@ const portfolioUrl = getPortfolioUrl();
       </div>
     </div>
 
-    {errorMessage && <div class="alert alert-danger border-0 bg-danger bg-opacity-10 text-danger mb-4 py-2">{errorMessage}</div>}
-    {successMessage && <div class="alert alert-success border-0 bg-success bg-opacity-10 text-success mb-4 py-2">{successMessage}</div>}
+    {errorMessage && <div class="alert alert-danger border-0 bg-danger bg-opacity-10 mb-4 py-2" style="color: #f87171;" role="alert">{errorMessage}</div>}
+    {successMessage && <div class="alert alert-success border-0 bg-success bg-opacity-10 text-success mb-4 py-2" role="status" aria-live="polite">{successMessage}</div>}
 
     <!-- Tab Navigation -->
+    <nav aria-label="Admin sections">
     <ul class="nav nav-pills custom-admin-tabs mb-4 border-bottom border-secondary border-opacity-25 pb-3">
       <li class="nav-item">
-        <a class={`nav-link ${activePage === 'projects' ? 'active' : ''}`} href="/admin">
-          <i class="bi bi-folder2-open me-1"></i>Projects {counts.projects !== undefined && `(${counts.projects})`}
+        <a class={`nav-link ${activePage === 'projects' ? 'active' : ''}`} href="/admin" aria-current={activePage === 'projects' ? 'page' : undefined}>
+          <i class="bi bi-folder2-open me-1" aria-hidden="true"></i>Projects {counts.projects !== undefined && `(${counts.projects})`}
         </a>
       </li>
       <li class="nav-item">
-        <a class={`nav-link ${activePage === 'experience' ? 'active' : ''}`} href="/admin/experience">
-          <i class="bi bi-briefcase me-1"></i>Work Experience {counts.experience !== undefined && `(${counts.experience})`}
+        <a class={`nav-link ${activePage === 'experience' ? 'active' : ''}`} href="/admin/experience" aria-current={activePage === 'experience' ? 'page' : undefined}>
+          <i class="bi bi-briefcase me-1" aria-hidden="true"></i>Work Experience {counts.experience !== undefined && `(${counts.experience})`}
         </a>
       </li>
       <li class="nav-item">
-        <a class={`nav-link ${activePage === 'skills' ? 'active' : ''}`} href="/admin/skills">
-          <i class="bi bi-tools me-1"></i>Skills {counts.skills !== undefined && `(${counts.skills})`}
+        <a class={`nav-link ${activePage === 'skills' ? 'active' : ''}`} href="/admin/skills" aria-current={activePage === 'skills' ? 'page' : undefined}>
+          <i class="bi bi-tools me-1" aria-hidden="true"></i>Skills {counts.skills !== undefined && `(${counts.skills})`}
         </a>
       </li>
       <li class="nav-item">
-        <a class={`nav-link ${activePage === 'links' ? 'active' : ''}`} href="/admin/links">
-          <i class="bi bi-link-45deg me-1"></i>Experience Links {counts.links !== undefined && `(${counts.links})`}
+        <a class={`nav-link ${activePage === 'links' ? 'active' : ''}`} href="/admin/links" aria-current={activePage === 'links' ? 'page' : undefined}>
+          <i class="bi bi-link-45deg me-1" aria-hidden="true"></i>Experience Links {counts.links !== undefined && `(${counts.links})`}
         </a>
       </li>
       <li class="nav-item">
-        <a class={`nav-link ${activePage === 'resume' ? 'active' : ''}`} href="/admin/resume">
-          <i class="bi bi-file-earmark-person me-1"></i>Resume Builder
+        <a class={`nav-link ${activePage === 'resume' ? 'active' : ''}`} href="/admin/resume" aria-current={activePage === 'resume' ? 'page' : undefined}>
+          <i class="bi bi-file-earmark-person me-1" aria-hidden="true"></i>Resume Builder
         </a>
       </li>
       <li class="nav-item">
-        <a class={`nav-link ${activePage === 'theme' ? 'active' : ''}`} href="/admin/theme">
-          <i class="bi bi-palette me-1"></i>Theme
+        <a class={`nav-link ${activePage === 'theme' ? 'active' : ''}`} href="/admin/theme" aria-current={activePage === 'theme' ? 'page' : undefined}>
+          <i class="bi bi-palette me-1" aria-hidden="true"></i>Theme
         </a>
       </li>
     </ul>
+    </nav>
 
     <!-- Slot for Page Content -->
     <slot />

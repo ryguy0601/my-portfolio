@@ -23,7 +23,8 @@ if (Astro.request.method === 'POST') {
       const skillId = formData.get('skill_id')?.toString();
       const category = formData.get('category')?.toString()?.trim();
       const namesRaw = formData.get('name')?.toString()?.trim();
-      const order_index = parseInt(formData.get('order_index')?.toString() || '0', 10);
+      const parsedOrder = parseInt(formData.get('order_index')?.toString() || '0', 10);
+      const order_index = Number.isFinite(parsedOrder) ? parsedOrder : 0;
 
       if (!category || !namesRaw) {
         errorMessage = 'Category and Skill Name are required.';
@@ -43,10 +44,14 @@ if (Astro.request.method === 'POST') {
           order_index: order_index + idx
         }));
 
-        const { error } = await supabase.from('skills').insert(records);
-        if (error) throw error;
-        PortfolioDataService.invalidateSkills();
-        successMessage = `Saved ${records.length} skill entry/entries successfully!`;
+        if (records.length === 0) {
+          errorMessage = 'Please enter at least one valid skill name.';
+        } else {
+          const { error } = await supabase.from('skills').insert(records);
+          if (error) throw error;
+          PortfolioDataService.invalidateSkills();
+          successMessage = `Saved ${records.length} skill entry/entries successfully!`;
+        }
       }
     } else if (actionType === 'delete_skill') {
       const id = formData.get('id')?.toString();
@@ -75,7 +80,7 @@ const editSkill = editSkillId ? skills?.find(s => String(s.id) === String(editSk
 
 // Group skills by category for organized display
 const groupedSkills = groupSkillsByCategory(skills || []);
-const totalIconsWithSvg = (skills || []).filter(s => getTechInfo(s.name).hasIcon).length;
+const totalIconsWithSvg = (skills || []).filter(s => Boolean(techIconMap[String(s.name || '').trim().toLowerCase()])).length;
 
 // Extract already-entered categories directly from existing database records
 const enteredCategories = extractUniqueCategories(skills || []);
@@ -190,6 +195,7 @@ const safeIconMapJson = JSON.stringify(techIconMap);
               {enteredCategories.length > 0 && (
                 <select 
                   id="category-dropdown-picker" 
+                  aria-label="Pick an existing category"
                   class="form-select bg-dark text-light border-secondary flex-grow-0" 
                   style="width: 130px;"
                 >
@@ -331,8 +337,9 @@ const safeIconMapJson = JSON.stringify(techIconMap);
                             href={`/admin/skills?edit_skill=${skill.id}`} 
                             class="action-btn text-muted hover-primary"
                             title="Edit"
+                            aria-label={`Edit ${skill.name}`}
                           >
-                            <svg width="13" height="13" fill="currentColor" viewBox="0 0 16 16">
+                            <svg width="13" height="13" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
                               <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.5-.5V10h-.5a.499.499 0 0 1-.174-.032z"/>
                             </svg>
                           </a>
@@ -344,8 +351,9 @@ const safeIconMapJson = JSON.stringify(techIconMap);
                               type="submit" 
                               class="action-btn text-muted hover-danger border-0 bg-transparent p-0" 
                               title="Delete"
+                              aria-label={`Delete ${skill.name}`}
                             >
-                              <svg width="13" height="13" fill="currentColor" viewBox="0 0 16 16">
+                              <svg width="13" height="13" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
                                 <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/>
                                 <path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/>
                               </svg>
@@ -460,80 +468,103 @@ const safeIconMapJson = JSON.stringify(techIconMap);
 </style>
 
 <script>
-  const dashboardRoot = document.querySelector('.skills-dashboard') as HTMLElement | null;
-  const iconMap: Record<string, string> = JSON.parse(dashboardRoot?.getAttribute('data-icon-map') || '{}');
+  function initAdminSkillsPage() {
+    const dashboardRoot = document.querySelector('.skills-dashboard') as HTMLElement | null;
+    if (!dashboardRoot || dashboardRoot.dataset.init === '1') return;
+    dashboardRoot.dataset.init = '1';
 
-  const picker = document.getElementById('category-dropdown-picker') as HTMLSelectElement | null;
-  const catInput = document.getElementById('skill-category-input') as HTMLInputElement | null;
-  const nameInput = document.getElementById('skill-name-input') as HTMLInputElement | null;
-  const previewBox = document.getElementById('live-icon-preview');
+    const iconMap: Record<string, string> = JSON.parse(dashboardRoot.getAttribute('data-icon-map') || '{}');
 
-  if (picker && catInput) {
-    picker.addEventListener('change', () => {
-      if (picker.value) {
-        catInput.value = picker.value;
-        catInput.focus();
-      }
+    const picker = document.getElementById('category-dropdown-picker') as HTMLSelectElement | null;
+    const catInput = document.getElementById('skill-category-input') as HTMLInputElement | null;
+    const nameInput = document.getElementById('skill-name-input') as HTMLInputElement | null;
+    const previewBox = document.getElementById('live-icon-preview');
+
+    if (picker && catInput) {
+      picker.addEventListener('change', () => {
+        if (picker.value) {
+          catInput.value = picker.value;
+          catInput.focus();
+        }
+      });
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('.category-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cat = btn.getAttribute('data-category');
+        if (cat && catInput) {
+          catInput.value = cat;
+          nameInput?.focus();
+        }
+      });
     });
-  }
 
-  document.querySelectorAll<HTMLButtonElement>('.category-chip').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const cat = btn.getAttribute('data-category');
-      if (cat && catInput) {
-        catInput.value = cat;
-        nameInput?.focus();
+    function resolveIconUrl(name: string): { hasIcon: boolean; url: string } {
+      const clean = name.trim().toLowerCase();
+      const entry = iconMap[clean];
+      if (!entry) return { hasIcon: false, url: '' };
+
+      if (entry.startsWith('data:')) {
+        return { hasIcon: true, url: entry };
       }
-    });
-  });
-
-  function resolveIconUrl(name: string): { hasIcon: boolean; url: string } {
-    const clean = name.trim().toLowerCase();
-    const entry = iconMap[clean];
-    if (!entry) return { hasIcon: false, url: '' };
-
-    if (entry.startsWith('data:')) {
-      return { hasIcon: true, url: entry };
-    }
-    if (entry.startsWith('bi:')) {
-      return { hasIcon: true, url: `https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/icons/${entry.replace('bi:', '')}.svg` };
-    }
-    if (entry.startsWith('devicon:')) {
-      return { hasIcon: true, url: `https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/${entry.replace('devicon:', '')}.svg` };
-    }
-    return { hasIcon: true, url: `https://cdn.jsdelivr.net/npm/simple-icons@v11/icons/${entry.replace('si:', '')}.svg` };
-  }
-
-  function updateLivePreview() {
-    if (!previewBox || !nameInput) return;
-    const items = nameInput.value.split(',').map(s => s.trim()).filter(Boolean);
-
-    if (items.length === 0) {
-      previewBox.innerHTML = '<span class="text-muted small fst-italic" style="font-size: 0.72rem;">Type above to preview icon matches</span>';
-      return;
-    }
-
-    previewBox.innerHTML = items.map(item => {
-      const { hasIcon, url } = resolveIconUrl(item);
-      if (hasIcon) {
-        return `
-          <span class="badge bg-dark border border-secondary text-light d-inline-flex align-items-center gap-1 py-1 px-2" style="font-size: 0.72rem;">
-            <img src="${url}" style="width: 13px; height: 13px; filter: brightness(0) invert(1);" alt="" />
-            <span>${item}</span>
-          </span>
-        `;
+      if (entry.startsWith('bi:')) {
+        return { hasIcon: true, url: `https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/icons/${entry.replace('bi:', '')}.svg` };
       }
-      return `
-        <span class="badge bg-dark border border-secondary border-opacity-50 text-muted d-inline-flex align-items-center gap-1 py-1 px-2" style="font-size: 0.72rem;">
-          <span style="font-size: 0.65rem;">●</span>
-          <span>${item}</span>
-        </span>
-      `;
-    }).join('');
+      if (entry.startsWith('devicon:')) {
+        return { hasIcon: true, url: `https://cdn.jsdelivr.net/gh/devicons/devicon@v2.16.0/icons/${entry.replace('devicon:', '')}.svg` };
+      }
+      return { hasIcon: true, url: `https://cdn.jsdelivr.net/npm/simple-icons@v11/icons/${entry.replace('si:', '')}.svg` };
+    }
+
+    function updateLivePreview() {
+      if (!previewBox || !nameInput) return;
+      const items = nameInput.value.split(',').map(s => s.trim()).filter(Boolean);
+
+      previewBox.textContent = '';
+      if (items.length === 0) {
+        const hint = document.createElement('span');
+        hint.className = 'text-muted small fst-italic';
+        hint.style.fontSize = '0.72rem';
+        hint.textContent = 'Type above to preview icon matches';
+        previewBox.appendChild(hint);
+        return;
+      }
+
+      items.forEach(item => {
+        const { hasIcon, url } = resolveIconUrl(item);
+        const badge = document.createElement('span');
+        badge.className = hasIcon
+          ? 'badge bg-dark border border-secondary text-light d-inline-flex align-items-center gap-1 py-1 px-2'
+          : 'badge bg-dark border border-secondary border-opacity-50 text-muted d-inline-flex align-items-center gap-1 py-1 px-2';
+        badge.style.fontSize = '0.72rem';
+
+        if (hasIcon) {
+          const img = document.createElement('img');
+          img.src = url;
+          img.alt = '';
+          img.style.width = '13px';
+          img.style.height = '13px';
+          img.style.filter = 'brightness(0) invert(1)';
+          badge.appendChild(img);
+        } else {
+          const dot = document.createElement('span');
+          dot.style.fontSize = '0.65rem';
+          dot.textContent = '●';
+          badge.appendChild(dot);
+        }
+
+        const label = document.createElement('span');
+        label.textContent = item;
+        badge.appendChild(label);
+        previewBox.appendChild(badge);
+      });
+    }
+
+    nameInput?.addEventListener('input', updateLivePreview);
+    if (nameInput && nameInput.value) {
+      updateLivePreview();
+    }
   }
 
-  nameInput?.addEventListener('input', updateLivePreview);
-  if (nameInput && nameInput.value) {
-    updateLivePreview();
-  }
+  document.addEventListener('astro:page-load', initAdminSkillsPage);
 </script>

@@ -46,6 +46,59 @@ export interface RefineResumeRequest {
   };
 }
 
+function stripTags(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/<[^>]*>/g, '').trim();
+}
+
+function parseGeminiJson(rawJson: string): OptimizeResumeResponse {
+  const cleaned = rawJson
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '');
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw new Error('Gemini API returned invalid JSON. Please try again.');
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Gemini API returned an unexpected response structure.');
+  }
+
+  return {
+    ...parsed,
+    jobTitle: stripTags(parsed.jobTitle),
+    companyName: stripTags(parsed.companyName),
+    tailoredSummary: typeof parsed.tailoredSummary === 'string' ? parsed.tailoredSummary : '',
+    selectedSkillIds: Array.isArray(parsed.selectedSkillIds)
+      ? parsed.selectedSkillIds.map((id: unknown) => stripTags(String(id))).filter(Boolean)
+      : [],
+    selectedProjectIds: Array.isArray(parsed.selectedProjectIds)
+      ? parsed.selectedProjectIds.map((id: unknown) => stripTags(String(id))).filter(Boolean)
+      : [],
+    selectedExperienceIds: Array.isArray(parsed.selectedExperienceIds)
+      ? parsed.selectedExperienceIds.map((id: unknown) => stripTags(String(id))).filter(Boolean)
+      : [],
+    tailoredProjects: Array.isArray(parsed.tailoredProjects)
+      ? parsed.tailoredProjects.map((tp: any) => ({
+          id: stripTags(String(tp?.id ?? '')),
+          title: stripTags(tp?.title ?? ''),
+          tech_stack: stripTags(tp?.tech_stack ?? ''),
+          bullets: Array.isArray(tp?.bullets)
+            ? tp.bullets.map((b: unknown) => (typeof b === 'string' ? b : '')).filter(Boolean)
+            : []
+        }))
+      : undefined,
+    coverLetter: typeof parsed.coverLetter === 'string' ? parsed.coverLetter : '',
+    matchingInsights: Array.isArray(parsed.matchingInsights)
+      ? parsed.matchingInsights.map((i: unknown) => stripTags(String(i))).filter(Boolean)
+      : []
+  };
+}
+
 export async function callGeminiRefinement(
   apiKey: string,
   req: RefineResumeRequest
@@ -92,10 +145,14 @@ CRITICAL INSTRUCTIONS:
 }
 `;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
@@ -106,14 +163,15 @@ CRITICAL INSTRUCTIONS:
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Gemini API error: ${response.status} - ${errorText}`);
+    const errorText = await response.text().catch(() => '');
+    console.error(`[geminiService] Refinement API error ${response.status}:`, errorText.slice(0, 500));
+    throw new Error(`Gemini API error (HTTP ${response.status}).`);
   }
 
   const data = await response.json();
   const rawJson = data.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!rawJson) throw new Error('Gemini API returned an empty response.');
-  return JSON.parse(rawJson);
+  return parseGeminiJson(rawJson);
 }
 
 export async function scrapeJobPage(url: string): Promise<string> {
@@ -237,10 +295,14 @@ Return a strictly valid JSON object (no markdown code blocks, just raw JSON). Yo
 }
 `;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
@@ -251,8 +313,9 @@ Return a strictly valid JSON object (no markdown code blocks, just raw JSON). Yo
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Gemini API error: ${response.status} - ${errorText}`);
+    const errorText = await response.text().catch(() => '');
+    console.error(`[geminiService] Optimization API error ${response.status}:`, errorText.slice(0, 500));
+    throw new Error(`Gemini API error (HTTP ${response.status}).`);
   }
 
   const data = await response.json();
@@ -261,5 +324,5 @@ Return a strictly valid JSON object (no markdown code blocks, just raw JSON). Yo
     throw new Error('Gemini API returned an empty response.');
   }
 
-  return JSON.parse(rawJson);
+  return parseGeminiJson(rawJson);
 }

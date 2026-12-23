@@ -5,7 +5,7 @@ import { supabase } from '../utils/supabase';
 import { ResumeService } from '../services/resumeService';
 import { GitHubProjectsService } from '../services/githubProjectsService';
 import { PortfolioDataService } from '../services/portfolioDataService';
-import { splitLines, formatMarkdownBold } from '../utils/text';
+import { splitLines, formatMarkdownBold, safeHttpUrl } from '../utils/text';
 import '../styles/resume-styles.scss';
 
 // Warm site configs and database tables in parallel, then resolve projects & resume config
@@ -52,7 +52,7 @@ if (Array.isArray(config.selectedProjects) && config.selectedProjects.length > 0
   // If there are tailored project overrides matching selected projects, enrich with tailored bullets
   if (Array.isArray(config.tailoredProjects) && config.tailoredProjects.length > 0) {
     filteredProjects = filteredProjects.map((p: any) => {
-      const tailored = config.tailoredProjects?.find((tp: any) => matchesProjectId(tp, p.id));
+      const tailored = config.tailoredProjects?.find((tp: any) => matchesProjectId(p, tp.id));
       if (tailored) {
         return {
           ...p,
@@ -111,9 +111,8 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
             class="resume-action-btn copy-email-btn btn btn-sm px-3 py-2 rounded-pill font-monospace d-inline-flex align-items-center gap-2"
             data-email={config.email}
             title={`Copy ${config.email}`}
-            aria-label="Copy email address"
           >
-            <span class="btn-icon d-inline-flex align-items-center justify-content-center">
+            <span class="btn-icon d-inline-flex align-items-center justify-content-center" aria-hidden="true">
               <svg class="copy-icon" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
                 <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
                 <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
@@ -127,12 +126,13 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
         )}
 
         <button type="button" id="public-print-btn" class="resume-action-btn btn btn-primary btn-sm px-3 py-2 rounded-pill font-monospace d-inline-flex align-items-center gap-2">
-          <svg width="15" height="15" fill="currentColor" viewBox="0 0 16 16">
+          <svg width="15" height="15" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
             <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
           </svg>
           <span id="public-download-text">Download PDF</span>
         </button>
+        <span id="resume-action-status" class="visually-hidden" role="status" aria-live="polite"></span>
       </div>
     </div>
 
@@ -166,14 +166,14 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
             {[config.location, config.phone, config.email].filter(Boolean).join(' • ')}
           </div>
           <div class="small resume-links-text">
-            {config.linkedin && (
-              <a href={config.linkedin} target="_blank" class="text-decoration-underline me-2">LinkedIn</a>
+            {safeHttpUrl(config.linkedin, true) && (
+              <a href={safeHttpUrl(config.linkedin, true)} target="_blank" rel="noopener noreferrer" class="text-decoration-underline me-2">LinkedIn</a>
             )}
-            {config.github && (
-              <a href={config.github} target="_blank" class="text-decoration-underline me-2">GitHub</a>
+            {safeHttpUrl(config.github, true) && (
+              <a href={safeHttpUrl(config.github, true)} target="_blank" rel="noopener noreferrer" class="text-decoration-underline me-2">GitHub</a>
             )}
-            {config.portfolio && (
-              <a href={config.portfolio} target="_blank" class="text-decoration-underline">Portfolio</a>
+            {safeHttpUrl(config.portfolio, true) && (
+              <a href={safeHttpUrl(config.portfolio, true)} target="_blank" rel="noopener noreferrer" class="text-decoration-underline">Portfolio</a>
             )}
           </div>
         </div>
@@ -181,7 +181,7 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
         <!-- Summary -->
         {summaryLines.length > 0 && (
           <div class="mb-1">
-            <div class="resume-section-title">Professional Summary</div>
+            <h3 class="resume-section-title">Professional Summary</h3>
             <div class="small mb-0" style="line-height: 1.3;">
               {summaryLines.length === 1 ? (
                 <p class="mb-0" set:html={formatMarkdownBold(summaryLines[0])} />
@@ -199,7 +199,7 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
         <!-- Technical Skills -->
         {Object.keys(groupedSkills).length > 0 && (
           <div class="mb-1">
-            <div class="resume-section-title">Technical Skills</div>
+            <h3 class="resume-section-title">Technical Skills</h3>
             <div class="small mb-0 text-dark" style="font-size: 0.8rem; line-height: 1.35;">
               {Object.entries(groupedSkills).map(([cat, skillList]) => (
                 <div style="margin-bottom: 2px;">
@@ -213,7 +213,7 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
         <!-- Professional Experience -->
         {filteredExperiences.length > 0 && (
           <div class="mb-1">
-            <div class="resume-section-title">Professional Experience</div>
+            <h3 class="resume-section-title">Professional Experience</h3>
             <div class="d-flex flex-column gap-1">
               {filteredExperiences.map((exp: any) => {
                 const expBullets = splitLines(exp.description);
@@ -238,7 +238,7 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
         <!-- Selected Projects -->
         {filteredProjects.length > 0 && (
           <div class="mb-1">
-            <div class="resume-section-title">Selected Projects</div>
+            <h3 class="resume-section-title">Selected Projects</h3>
             <div class="d-flex flex-column gap-1">
               {filteredProjects.map((proj: any) => {
                 const projBullets = Array.isArray(proj.bullets) ? proj.bullets : splitLines(proj.summary || proj.content || '');
@@ -246,8 +246,8 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
                   <div class="mb-1">
                     <div class="d-flex justify-content-between align-items-baseline fw-bold small text-dark">
                       <span>{proj.title} {proj.tech_stack && <span class="fw-normal resume-meta-text" style="font-size: 0.78rem;">— {proj.tech_stack}</span>}</span>
-                      {proj.github_url && (
-                        <a href={proj.github_url} target="_blank" class="small font-monospace text-dark text-decoration-underline">GitHub</a>
+                      {safeHttpUrl(proj.github_url, true) && (
+                        <a href={safeHttpUrl(proj.github_url, true)} target="_blank" rel="noopener noreferrer" class="small font-monospace text-dark text-decoration-underline">GitHub</a>
                       )}
                     </div>
                     <ul class="small mb-0 text-dark ps-3" style="font-size: 0.8rem; line-height: 1.3;">
@@ -265,7 +265,7 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
         <!-- Education -->
         {config.education && (
           <div>
-            <div class="resume-section-title">Education</div>
+            <h3 class="resume-section-title">Education</h3>
             <div class="small mb-0" style="line-height: 1.3;">
               {config.education.split('\n').map((line: string) => (
                 <div set:html={formatMarkdownBold(line)} />
@@ -440,6 +440,8 @@ const isCompact = config.compactMode ? 'compact-mode' : '';
 
       try {
         await navigator.clipboard.writeText(email);
+        const statusEl = document.getElementById('resume-action-status');
+        if (statusEl) statusEl.textContent = 'Email address copied to clipboard.';
         copyEmailBtn.classList.add('is-copied');
         copyIcon?.classList.add('d-none');
         checkIcon?.classList.remove('d-none');

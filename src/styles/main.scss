@@ -170,12 +170,49 @@ $enable-shadows: true;
 // ==========================================
 // 5. Base Styles & Global Utilities
 // ==========================================
+html {
+  scroll-padding-top: 84px;
+}
+
 html,
 body,
 .bg-body {
   background-color: var(--body-bg);
   color: var(--body-color);
   overflow-x: hidden;
+}
+
+// Accessible skip-to-content link
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 2000;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: var(--color-on-accent);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+// Consistent high-visibility keyboard focus ring
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+// Respect user reduced-motion preferences globally
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .text-muted {

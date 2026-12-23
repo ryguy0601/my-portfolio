@@ -89,8 +89,8 @@ const experiences = [...(rawExperiences || [])].sort((a, b) =>
           <input type="hidden" name="action_type" value="link_project_experience" />
 
           <div class="mb-3">
-            <label class="form-label text-light small">Select Project *</label>
-            <select name="project_id" class="form-select form-select-sm bg-dark text-light border-secondary" required>
+            <label for="link-project-select" class="form-label text-light small">Select Project *</label>
+            <select id="link-project-select" name="project_id" class="form-select form-select-sm bg-dark text-light border-secondary" required>
               <option value="">-- Choose Project --</option>
               {projects?.map(p => (
                 <option value={p.id}>{p.title}</option>
@@ -99,8 +99,8 @@ const experiences = [...(rawExperiences || [])].sort((a, b) =>
           </div>
 
           <div class="mb-4">
-            <label class="form-label text-light small">Select Work Experience *</label>
-            <select name="experience_id" class="form-select form-select-sm bg-dark text-light border-secondary muted-placeholder" style="color: var(--color-text-muted-mid)" required>
+            <label for="link-experience-select" class="form-label text-light small">Select Work Experience *</label>
+            <select id="link-experience-select" name="experience_id" class="form-select form-select-sm bg-dark text-light border-secondary muted-placeholder" required>
               <option value="">-- Choose Work Experience --</option>
               {experiences?.map(e => (
                 <option value={e.id}>{e.company} ({e.role})</option>
@@ -135,8 +135,8 @@ const experiences = [...(rawExperiences || [])].sort((a, b) =>
                   <input type="hidden" name="action_type" value="delete_project_experience" />
                   <input type="hidden" name="project_id" value={l.project_id} />
                   <input type="hidden" name="experience_id" value={l.experience_id} />
-                  <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="Delete connection">
-                    <i class="bi bi-trash3"></i>
+                  <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" title="Delete connection" aria-label={`Delete link between ${l.projects?.title || 'project'} and ${l.work_experience?.company || 'experience'}`}>
+                    <i class="bi bi-trash3" aria-hidden="true"></i>
                   </button>
                 </form>
               </div>

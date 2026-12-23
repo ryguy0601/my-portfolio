@@ -19,7 +19,8 @@ const globalSkillsDir = path.join(homeDir, '.gemini', 'config', 'skills');
 
 function copyRecursive(src, dest) {
   if (!fs.existsSync(src)) return;
-  const stat = fs.statSync(src);
+  const stat = fs.lstatSync(src);
+  if (stat.isSymbolicLink()) return;
   if (stat.isDirectory()) {
     if (!fs.existsSync(dest)) {
       fs.mkdirSync(dest, { recursive: true });
@@ -28,7 +29,7 @@ function copyRecursive(src, dest) {
     for (const entry of entries) {
       copyRecursive(path.join(src, entry), path.join(dest, entry));
     }
-  } else {
+  } else if (stat.isFile()) {
     fs.copyFileSync(src, dest);
   }
 }

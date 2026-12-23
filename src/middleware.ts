@@ -21,11 +21,22 @@ function isPublicRoute(pathname: string, method: string): boolean {
   return false;
 }
 
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
+  "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:",
+  "img-src 'self' data: blob: https:",
+  "connect-src 'self' https://raw.githubusercontent.com https://api.github.com https://gist.githubusercontent.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'self'",
+  "form-action 'self'"
+].join('; ');
+
 export const onRequest = defineMiddleware(async (context, next) => {
-  // The GitHub Pages build is fully static — there is no server to protect, and
-  // reading cookies there would touch `Astro.request.headers`, which is
-  // unavailable on prerendered pages (and emit a build warning on every route).
-  if (process.env.GITHUB_PAGES_BASE) {
+  // Static/prerendered pages have no server session or cookies to inspect.
+  if (context.isPrerendered) {
     return next();
   }
 
@@ -39,10 +50,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     if (pathname === '/admin/login' && context.request.method === 'GET' && isAdminAuthenticated(context.cookies)) {
       return context.redirect('/admin');
     }
-    return next();
-  }
-
-  if (isAdminRoute || isApiRoute) {
+  } else if (isAdminRoute || isApiRoute) {
     const authenticated = isAdminAuthenticated(context.cookies);
     if (!authenticated) {
       if (isApiRoute) {
@@ -58,14 +66,17 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const response = await next();
 
   // Baseline Security Headers on all HTTP responses:
-  // - Prevent MIME type sniffing
-  // - Prevent clickjacking / unauthorized iframe embedding
-  // - Strict referrer leakage policy
-  // - Restrict browser feature permissions (camera, microphone, geolocation)
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('X-Frame-Options', 'SAMEORIGIN');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  response.headers.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (import.meta.env.PROD) {
+    response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  if (!response.headers.has('Content-Security-Policy')) {
+    response.headers.set('Content-Security-Policy', CSP_POLICY);
+  }
 
   // Edge and Browser Caching Optimization:
   // Public HTML routes (non-admin, non-API) are cached at the edge with stale-while-revalidate.

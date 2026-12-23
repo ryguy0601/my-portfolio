@@ -7,7 +7,7 @@ import { supabase } from '../utils/supabase';
 import { getBaseUrl, getAdminUrl } from '../utils/url';
 import { getTechInfo } from '../utils/techIcons';
 import { parseProjectImages } from '../utils/projects';
-import { splitLines } from '../utils/text';
+import { splitLines, safeHttpUrl } from '../utils/text';
 import { GitHubProjectsService, DEFAULT_GITHUB_CONFIG } from '../services/githubProjectsService';
 import { PortfolioDataService } from '../services/portfolioDataService';
 import '../styles/main.scss';
@@ -100,9 +100,10 @@ const skillList = mergedSkills;
           <!-- Search Input -->
           <div style="min-width: 280px;">
             <div class="input-group input-group-sm project-search-group">
-              <span class="input-group-text project-search-addon">
+              <span class="input-group-text project-search-addon" aria-hidden="true">
                 <i class="bi bi-search"></i>
               </span>
+              <label for="projectSearchInput" class="visually-hidden">Search projects</label>
               <input 
                 type="text" 
                 id="projectSearchInput" 
@@ -115,8 +116,9 @@ const skillList = mergedSkills;
                 type="button" 
                 id="clearSearchBtn"
                 title="Clear search"
+                aria-label="Clear search"
               >
-                <i class="bi bi-x"></i>
+                <i class="bi bi-x" aria-hidden="true"></i>
               </button>
             </div>
           </div>
@@ -129,6 +131,7 @@ const skillList = mergedSkills;
               type="button" 
               class="btn btn-sm rounded-1 px-3 py-1 font-monospace skill-pill active" 
               data-skill=""
+              aria-pressed="true"
             >
               All ({allProjects.length})
             </button>
@@ -137,15 +140,16 @@ const skillList = mergedSkills;
                 type="button" 
                 class="btn btn-sm rounded-1 px-2 py-1 font-monospace skill-pill text-light d-inline-flex align-items-center gap-2" 
                 data-skill={skill.name}
+                aria-pressed="false"
               >
-                <img src={skill.iconUrl} alt={skill.name} class="skill-pill-icon" width="13" height="13" loading="lazy" />
+                <img src={skill.iconUrl} alt="" class="skill-pill-icon" width="13" height="13" loading="lazy" />
                 <span>{skill.name}</span>
               </button>
             ))}
           </div>
         )}
 
-        <div id="filterStatus" class="small text-muted font-monospace mt-3" style="font-size: 0.78rem;">
+        <div id="filterStatus" class="small text-muted font-monospace mt-3" role="status" aria-live="polite" style="font-size: 0.78rem;">
           Showing <span id="visibleProjectsCount" class="text-light fw-semibold">{allProjects.length}</span> of {allProjects.length} projects
         </div>
       </div>
@@ -224,18 +228,18 @@ const skillList = mergedSkills;
 
                     <!-- Footer Links -->
                     <div class="d-flex align-items-center justify-content-between pt-2 border-top border-secondary font-monospace small">
-                      <a href={detailUrl} class="text-light text-decoration-none project-title-hover">
-                        Read specs &rarr;
+                      <a href={detailUrl} class="text-light text-decoration-none project-title-hover" aria-label={`Read specs for ${project.title}`}>
+                        Read specs <span aria-hidden="true">&rarr;</span>
                       </a>
                       <div class="d-flex gap-3">
-                        {project.live_url && (
-                          <a href={project.live_url} target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none project-title-hover" title="Live Demo">
-                            demo <i class="bi bi-arrow-up-right"></i>
+                        {safeHttpUrl(project.live_url) && (
+                          <a href={safeHttpUrl(project.live_url)} target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none project-title-hover" title="Live Demo" aria-label={`Live demo for ${project.title}`}>
+                            demo <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
                           </a>
                         )}
-                        {project.github_url && (
-                          <a href={project.github_url} target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none project-title-hover" title="Source Code">
-                            code <i class="bi bi-github"></i>
+                        {safeHttpUrl(project.github_url) && (
+                          <a href={safeHttpUrl(project.github_url)} target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none project-title-hover" title="Source Code" aria-label={`Source code for ${project.title}`}>
+                            code <i class="bi bi-github" aria-hidden="true"></i>
                           </a>
                         )}
                       </div>
@@ -254,7 +258,7 @@ const skillList = mergedSkills;
       )}
 
       <!-- Empty Filter State -->
-      <div id="noResultsAlert" class="py-5 d-none">
+      <div id="noResultsAlert" class="py-5 d-none" role="status" aria-live="polite">
         <p class="text-muted font-monospace mb-3">No projects match the selected filter.</p>
         <button type="button" id="resetFiltersBtn" class="btn btn-outline-secondary btn-sm rounded-1 font-monospace">
           Reset filter
@@ -367,6 +371,8 @@ const skillList = mergedSkills;
 </style>
 
 <script>
+  import { normalizeSkillKey } from '../utils/skills';
+
   function setupProjectsGridFilter() {
     const searchInput = document.getElementById('projectSearchInput') as HTMLInputElement;
     if (!searchInput || searchInput.dataset.filterBound) return;
@@ -382,18 +388,7 @@ const skillList = mergedSkills;
     let currentSkill = '';
     let currentSearch = '';
 
-    function normalizeSkillName(raw: string): string {
-      const k = raw.trim().toLowerCase().replace(/\s+/g, '');
-      if (k === 'html5' || k === 'html') return 'html';
-      if (k === 'css3' || k === 'css') return 'css';
-      if (k === 'node.js' || k === 'nodejs' || k === 'node') return 'node';
-      if (k === 'react.js' || k === 'reactjs' || k === 'react') return 'react';
-      if (k === 'next.js' || k === 'nextjs' || k === 'next') return 'next';
-      if (k === 'vue.js' || k === 'vuejs' || k === 'vue') return 'vue';
-      if (k === 'c#' || k === 'csharp') return 'c#';
-      if (k === '.net' || k === 'dotnet' || k === '.netcore' || k === 'dotnetcore') return '.net';
-      return k;
-    }
+    const normalizeSkillName = normalizeSkillKey;
 
     function filterProjects() {
       let visibleCount = 0;
@@ -441,8 +436,12 @@ const skillList = mergedSkills;
 
     skillPills.forEach((pill) => {
       pill.addEventListener('click', () => {
-        skillPills.forEach((p) => p.classList.remove('active'));
+        skillPills.forEach((p) => {
+          p.classList.remove('active');
+          p.setAttribute('aria-pressed', 'false');
+        });
         pill.classList.add('active');
+        pill.setAttribute('aria-pressed', 'true');
         currentSkill = pill.dataset.skill || '';
 
         const url = new URL(window.location.href);

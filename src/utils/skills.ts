@@ -43,5 +43,10 @@ export function normalizeSkillKey(raw: string): string {
   if (k === 'html5' || k === 'html') return 'html';
   if (k === 'css3' || k === 'css') return 'css';
   if (k === 'node.js' || k === 'nodejs' || k === 'node') return 'node';
+  if (k === 'react.js' || k === 'reactjs' || k === 'react') return 'react';
+  if (k === 'next.js' || k === 'nextjs' || k === 'next') return 'next';
+  if (k === 'vue.js' || k === 'vuejs' || k === 'vue') return 'vue';
+  if (k === 'c#' || k === 'csharp') return 'c#';
+  if (k === '.net' || k === 'dotnet' || k === '.netcore' || k === 'dotnetcore') return '.net';
   return k;
 }

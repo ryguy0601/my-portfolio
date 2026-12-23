@@ -5,6 +5,7 @@ import CommandPalette from '../components/CommandPalette.astro';
 import { supabase } from '../utils/supabase';
 import { ThemeService, themeStyle } from '../services/themeService';
 import { getBaseUrl, getAdminUrl } from '../utils/url';
+import { safeJsonForScript } from '../utils/text';
 
 interface Props {
   title?: string;
@@ -22,13 +23,27 @@ const {
 
 const baseUrl = getBaseUrl();
 const adminUrl = getAdminUrl();
+const currentPath = Astro.url.pathname.replace(/\/+$/, '') || '/';
+const normalizedBase = baseUrl.replace(/\/+$/, '');
+const routePath =
+  normalizedBase && normalizedBase !== '' && currentPath.startsWith(normalizedBase)
+    ? currentPath.slice(normalizedBase.length) || '/'
+    : currentPath;
+const isProjectsActive = routePath === '/projects' || routePath.startsWith('/projects/');
+const isExperienceActive = routePath === '/experience';
+const isResumeActive = routePath === '/resume';
 const persistedTheme = await ThemeService.getTheme(supabase);
 
 // Canonical/OG URLs. `Astro.site` is set in astro.config.mjs; the fallback is
 // the real production domain (it previously pointed at an unregistered host).
-const siteOrigin = Astro.site || 'https://www.ryancuccurullo.com';
+const siteOrigin = String(Astro.site || 'https://www.ryancuccurullo.com').replace(/\/+$/, '');
 const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).href;
-const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOrigin).href;
+const socialImageUrl = /^https?:\/\//i.test(image)
+  ? image
+  : new URL(
+      image.startsWith('/') ? `${baseUrl.replace(/\/+$/, '')}${image}` : image,
+      `${siteOrigin}/`
+    ).href;
 ---
 
 <!doctype html>
@@ -67,7 +82,7 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
     <link rel="me" href="https://www.linkedin.com/in/ryan-cuccurullo-48b242261/" />
 
     <!-- Structured Data (Schema.org JSON-LD) -->
-    <script type="application/ld+json" set:html={JSON.stringify({
+    <script type="application/ld+json" set:html={safeJsonForScript({
       "@context": "https://schema.org",
       "@graph": [
         {
@@ -108,24 +123,27 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
     <ClientRouter />
   </head>
   <body class="bg-body text-light position-relative">
+    <a href="#main-content" class="skip-link visually-hidden-focusable">Skip to main content</a>
+
     <!-- Global Architectural Background & Interactive Canvas -->
-    <div class="site-bg-layer position-fixed top-0 start-0 w-100 h-100 pointer-events-none" style="z-index: 0;">
-      <canvas id="bg-architecture-canvas" class="w-100 h-100 d-block"></canvas>
+    <div class="site-bg-layer position-fixed top-0 start-0 w-100 h-100 pointer-events-none" style="z-index: 0;" aria-hidden="true">
+      <canvas id="bg-architecture-canvas" class="w-100 h-100 d-block" aria-hidden="true"></canvas>
       <div class="site-vignette position-absolute top-0 start-0 w-100 h-100"></div>
     </div>
 
     <!-- Navigation Bar (Fixed Top) -->
-    <nav class="navbar navbar-expand-lg navbar-dark navbar-glass fixed-top py-2">
+    <header>
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-glass fixed-top py-2" aria-label="Primary">
       <div class="container">
         <!-- Clean Monospace Brand -->
         <a class="navbar-brand fw-semibold d-flex align-items-center gap-2 text-decoration-none py-1" href={baseUrl} data-astro-prefetch="load">
-          <span class="brand-dot"></span>
+          <span class="brand-dot" aria-hidden="true"></span>
           <span class="text-light tracking-tight" style="font-size: 1rem;">ryan.cuccurullo</span>
         </a>
 
         <!-- Mobile Toggle Button -->
         <button
-          class="navbar-toggler border-secondary shadow-none"
+          class="navbar-toggler border-secondary"
           type="button"
           data-bs-toggle="collapse"
           data-bs-target="#navbarNav"
@@ -140,24 +158,24 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
         <div class="collapse navbar-collapse justify-content-end" id="navbarNav">
           <ul class="navbar-nav align-items-center gap-lg-3 mt-3 mt-lg-0">
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}projects`} data-astro-prefetch="load">
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}projects`} aria-current={isProjectsActive ? 'page' : undefined} data-astro-prefetch="load">
                 Projects
               </a>
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}experience`} data-astro-prefetch="load">
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}experience`} aria-current={isExperienceActive ? 'page' : undefined} data-astro-prefetch="load">
                 Experience
               </a>
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}resume`} data-astro-prefetch="load">
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}resume`} aria-current={isResumeActive ? 'page' : undefined} data-astro-prefetch="load">
                 Resume
               </a>
             </li>
 
-            <li class="nav-item d-none d-lg-block">
+            <li class="nav-item d-none d-lg-block" aria-hidden="true">
               <span class="text-secondary opacity-25">|</span>
             </li>
 
@@ -183,7 +201,7 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
                 title="Search & Quick Actions (Cmd + K)"
                 aria-label="Command palette"
               >
-                <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="11" cy="11" r="8"></circle>
                   <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                 </svg>
@@ -200,9 +218,10 @@ const socialImageUrl = image.startsWith('http') ? image : new URL(image, siteOri
         </div>
       </div>
     </nav>
+    </header>
 
     <!-- Page Content Slot -->
-    <main class={`position-relative ${hasHero ? "" : "site-content-pad"}`} style="z-index: 1;">
+    <main id="main-content" class={`position-relative ${hasHero ? "" : "site-content-pad"}`} style="z-index: 1;">
       <slot />
     </main>
 

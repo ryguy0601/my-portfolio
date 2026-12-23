@@ -7,7 +7,7 @@ import {
   parseTechStack,
   techIconMap,
 } from "../../utils/techIcons";
-import { slugify, splitCommaList } from "../../utils/text";
+import { slugify, splitCommaList, safeJsonForScript, safeHttpUrl } from "../../utils/text";
 import {
   formatImagePaths,
   extractFolderAndFilenames,
@@ -48,6 +48,20 @@ if (Astro.request.method === "POST") {
         .insert([{ name, category, order_index: 0 }])
         .select();
       if (error) {
+        if (error.code === "23505") {
+          PortfolioDataService.invalidateSkills();
+          return new Response(
+            JSON.stringify({
+              success: true,
+              alreadyExists: true,
+              skill: { name, category, order_index: 0 },
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
         return new Response(
           JSON.stringify({ success: false, error: error.message }),
           {
@@ -95,8 +109,8 @@ if (Astro.request.method === "POST") {
       const title = formData.get("title")?.toString();
       const summary = formData.get("summary")?.toString();
       const content = formData.get("content")?.toString();
-      const live_url = formData.get("live_url")?.toString();
-      const github_url = formData.get("github_url")?.toString();
+      const live_url = safeHttpUrl(formData.get("live_url")?.toString(), false);
+      const github_url = safeHttpUrl(formData.get("github_url")?.toString(), false);
       const featured = formData.get("featured") === "on";
 
       const techEntries = formData
@@ -224,7 +238,7 @@ if (Astro.request.method === "POST") {
       });
       if (error) throw error;
       PortfolioDataService.invalidateProjects();
-      successMessage = `Saved GitHub settings (${mode.toUpperCase()} mode, ${allRepoNames.length - excludedRepos.length} visible, ${featuredRepoNames.length} featured).`;
+      successMessage = `Saved GitHub settings (${mode.toUpperCase()} mode, ${Math.max(0, allRepoNames.length - excludedRepos.length)} visible, ${featuredRepoNames.length} featured).`;
     } else if (actionType === "toggle_github_repo_ajax") {
       const repoName = formData.get("repo_name")?.toString()?.trim() || "";
       const visible = formData.get("visible") === "true";
@@ -512,17 +526,17 @@ if (editProject) {
     <script
       type="application/json"
       id="admin-skills-data"
-      set:html={JSON.stringify(existingSkills)}
+      set:html={safeJsonForScript(existingSkills)}
     />
     <script
       type="application/json"
       id="admin-categories-data"
-      set:html={JSON.stringify(dbCategories)}
+      set:html={safeJsonForScript(dbCategories)}
     />
     <script
       type="application/json"
       id="admin-icon-map"
-      set:html={JSON.stringify(techIconMap)}
+      set:html={safeJsonForScript(techIconMap)}
     />
 
     <!-- GitHub Public Repository Sync & Per-Repo Toggle Control Panel -->
@@ -632,6 +646,7 @@ if (editProject) {
             <input
               type="text"
               id="custom-collab-repo-input"
+              aria-label="Collaborated GitHub repository URL or owner/repo"
               class="form-control bg-dark text-light border-secondary font-monospace"
               placeholder="e.g. JderenthalCS/Corpo or https://github.com/owner/project"
               style="font-size: 0.78rem;"
@@ -653,7 +668,7 @@ if (editProject) {
               <span class="font-monospace small text-accent fw-bold">
                 PULLED PUBLIC GITHUB REPOSITORIES ({publicGithubRepos.length})
               </span>
-              <span id="gh-toggle-save-status" class="badge bg-dark border border-secondary text-muted font-monospace d-none" style="font-size: 0.68rem;">
+              <span id="gh-toggle-save-status" role="status" aria-live="polite" class="badge bg-dark border border-secondary text-muted font-monospace d-none" style="font-size: 0.68rem;">
                 Saved
               </span>
             </div>
@@ -753,19 +768,13 @@ if (editProject) {
                             style="font-size: 0.65rem;"
                             data-repo-name={repo.full_name || repo.name}
                             title="Remove this collaborated repository link"
+                            aria-label={`Remove collaborated repository ${repo.name}`}
                           >
-                            <i class="bi bi-trash"></i>
+                            <i class="bi bi-trash" aria-hidden="true"></i>
                           </button>
                         )}
                         <!-- Featured Checkbox Badge -->
-                        <button
-                          type="button"
-                          class={`btn btn-sm py-0 px-2 d-inline-flex align-items-center gap-1 rounded-pill gh-featured-btn font-monospace ${isFeatured ? "btn-warning text-dark border-warning" : "btn-outline-secondary text-muted"}`}
-                          style="font-size: 0.68rem; line-height: 1.5;"
-                          data-repo-name={repo.name}
-                          data-featured={isFeatured ? "true" : "false"}
-                          title="Toggle featured showcase on home page"
-                        >
+                        <span class="d-inline-flex align-items-center">
                           <input
                             type="checkbox"
                             class="gh-featured-checkbox d-none"
@@ -775,9 +784,19 @@ if (editProject) {
                             data-repo-name={repo.name}
                             tabindex="-1"
                           />
-                          <i class={`bi ${isFeatured ? "bi-star-fill text-dark" : "bi-star text-muted"}`}></i>
-                          <span class="gh-featured-text fw-semibold">{isFeatured ? "Featured" : "Feature"}</span>
-                        </button>
+                          <button
+                            type="button"
+                            class={`btn btn-sm py-0 px-2 d-inline-flex align-items-center gap-1 rounded-pill gh-featured-btn font-monospace ${isFeatured ? "btn-warning text-dark border-warning" : "btn-outline-secondary text-muted"}`}
+                            style="font-size: 0.68rem; line-height: 1.5;"
+                            data-repo-name={repo.name}
+                            data-featured={isFeatured ? "true" : "false"}
+                            aria-pressed={isFeatured ? "true" : "false"}
+                            title="Toggle featured showcase on home page"
+                          >
+                            <i class={`bi ${isFeatured ? "bi-star-fill text-dark" : "bi-star text-muted"}`} aria-hidden="true"></i>
+                            <span class="gh-featured-text fw-semibold">{isFeatured ? "Featured" : "Feature"}</span>
+                          </button>
+                        </span>
 
                         {isLinked ? (
                           <span
@@ -915,8 +934,9 @@ if (editProject) {
 
         <div class="row g-3">
           <div class="col-lg-4">
-            <label class="form-label text-light small">Project Title *</label>
+            <label for="project-title-input" class="form-label text-light small">Project Title *</label>
             <input
+              id="project-title-input"
               type="text"
               name="title"
               value={editProject?.title || ""}
@@ -926,8 +946,9 @@ if (editProject) {
             />
           </div>
           <div class="col-lg-4">
-            <label class="form-label text-light small">Live Demo URL</label>
+            <label for="project-live-url-input" class="form-label text-light small">Live Demo URL</label>
             <input
+              id="project-live-url-input"
               type="url"
               name="live_url"
               value={editProject?.live_url || ""}
@@ -937,7 +958,7 @@ if (editProject) {
           </div>
           <div class="col-lg-4">
             <div class="d-flex justify-content-between align-items-center mb-1">
-              <label class="form-label text-light small mb-0">GitHub URL</label>
+              <label for="project-github-url-input" class="form-label text-light small mb-0">GitHub URL</label>
               <button
                 type="button"
                 id="fetch-github-langs-btn"
@@ -945,24 +966,26 @@ if (editProject) {
                 style="font-size: 0.68rem;"
                 title="Automatically fetch and populate all repository languages from GitHub"
               >
-                <i class="bi bi-arrow-repeat me-1"></i>Fetch Languages
+                <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Fetch Languages
               </button>
             </div>
             <input
+              id="project-github-url-input"
               type="url"
               name="github_url"
               value={editProject?.github_url || ""}
               class="form-control form-control-sm bg-dark text-light border-secondary muted-placeholder"
               placeholder="https://github.com/..."
             />
-            <div id="github-url-status" class="small mt-1 text-muted d-none" style="font-size: 0.72rem;"></div>
+            <div id="github-url-status" role="status" aria-live="polite" class="small mt-1 text-muted d-none" style="font-size: 0.72rem;"></div>
           </div>
 
           <div class="col-12">
-            <label class="form-label text-light small"
+            <label for="project-summary-input" class="form-label text-light small"
               >Summary Description (Enter lines for bullets) *</label
             >
             <textarea
+              id="project-summary-input"
               name="summary"
               class="form-control form-control-sm bg-dark text-light border-secondary muted-placeholder"
               rows="2"
@@ -1320,6 +1343,8 @@ if (editProject) {
 
                 <div
                   id="md-readme-status"
+                  role="status"
+                  aria-live="polite"
                   class="small mt-2 p-2 rounded-2 d-none"
                 >
                 </div>
@@ -1397,6 +1422,8 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
                       </span>
                       <span
                         id="quick-picks-filter-hint"
+                        role="status"
+                        aria-live="polite"
                         class="text-muted small"
                         style="font-size: 0.65rem;"
                       >
@@ -1678,80 +1705,88 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
   </div>
 
   <!-- New Skill Category Modal -->
-  <div
-    class="modal fade"
+  <dialog
     id="addSkillModal"
-    tabindex="-1"
+    class="skill-modal-dialog p-0 border-0 bg-transparent"
     aria-labelledby="addSkillModalLabel"
-    aria-hidden="true"
+    {...({ closedby: "any" } as any)}
   >
-    <div class="modal-dialog modal-dialog-centered">
-      <div
-        class="modal-content glass-modal border border-secondary text-light rounded-4 shadow-lg"
-      >
-        <div class="modal-header border-secondary border-opacity-50 pb-2">
-          <div class="d-flex align-items-center gap-2">
-            <span
-              class="badge rounded-circle p-2 bg-primary bg-opacity-25 text-primary border border-primary border-opacity-50"
-              >+</span
-            >
-            <h5 class="modal-title h6 mb-0 fw-bold" id="addSkillModalLabel">
-              Add New Skill to Database
-            </h5>
-          </div>
-          <button
-            type="button"
-            class="btn-close btn-close-white"
-            data-bs-dismiss="modal"
-            aria-label="Close"></button>
+    <form
+      id="add-skill-modal-form"
+      class="glass-modal border border-secondary text-light rounded-4 shadow-lg overflow-hidden"
+      novalidate
+    >
+      <div class="d-flex align-items-center justify-content-between px-3 py-2 border-bottom border-secondary border-opacity-50">
+        <div class="d-flex align-items-center gap-2">
+          <span
+            class="badge rounded-circle p-2 bg-primary bg-opacity-25 text-primary border border-primary border-opacity-50"
+            >+</span
+          >
+          <h1 class="h6 mb-0 fw-bold" id="addSkillModalLabel">
+            Add New Skill to Database
+          </h1>
         </div>
-        <div class="modal-body py-3">
-          <p class="small text-muted mb-3">
-            <strong class="text-light" id="modal-skill-name-display"
-              >Skill</strong
-            > was not found in your database. Pick one of your existing database categories
-            or create a new one.
-          </p>
+        <button
+          type="button"
+          class="btn-close btn-close-white"
+          id="modal-close-x-btn"
+          aria-label="Close"></button>
+      </div>
+      <div class="p-3">
+        <div
+          id="modal-skill-error"
+          class="alert alert-danger py-2 px-3 small mb-3 d-none"
+          role="alert"
+        ></div>
+        <p class="small text-muted mb-3">
+          <strong class="text-light" id="modal-skill-name-display"
+            >Skill</strong
+          > was not found in your database. Pick one of your existing database categories
+          or create a new one.
+        </p>
 
-          <div class="mb-3" id="modal-category-select-group">
-            <label class="form-label text-accent small fw-semibold"
-              >Database Category</label
-            >
-            <select
-              class="form-select form-select-sm bg-dark text-light border-secondary"
-              id="modal-category-select"
-            >
-              <!-- Strictly filled from DB categories -->
-            </select>
-          </div>
-
-          <div id="modal-new-category-wrap" class="d-none">
-            <label class="form-label text-accent small fw-semibold"
-              >New Category Name *</label
-            >
-            <input
-              type="text"
-              id="modal-new-category-input"
-              class="form-control form-control-sm bg-dark text-light border-secondary"
-              placeholder="e.g. Mobile Development"
-            />
-          </div>
+        <div class="mb-3" id="modal-category-select-group">
+          <label
+            for="modal-category-select"
+            class="form-label text-accent small fw-semibold"
+            >Database Category</label
+          >
+          <select
+            class="form-select form-select-sm bg-dark text-light border-secondary"
+            id="modal-category-select"
+          >
+            <!-- Strictly filled from DB categories -->
+          </select>
         </div>
-        <div class="modal-footer border-secondary border-opacity-50 pt-2">
-          <button
-            type="button"
-            class="btn btn-outline-secondary btn-sm"
-            data-bs-dismiss="modal"
-          ><i class="bi bi-x-circle me-1"></i>Cancel</button>
-          <button
-            type="button"
-            class="btn btn-primary btn-sm px-3"
-            id="modal-save-skill-btn"
-          ><i class="bi bi-plus-circle me-1"></i>Save to Skills</button>
+
+        <div id="modal-new-category-wrap" class="d-none">
+          <label
+            for="modal-new-category-input"
+            class="form-label text-accent small fw-semibold"
+            >New Category Name *</label
+          >
+          <input
+            type="text"
+            id="modal-new-category-input"
+            class="form-control form-control-sm bg-dark text-light border-secondary"
+            placeholder="e.g. Mobile Development"
+          />
         </div>
       </div>
-    </div>
-  </div>
+      <div class="d-flex justify-content-end gap-2 px-3 py-2 border-top border-secondary border-opacity-50">
+        <button
+          type="button"
+          class="btn btn-outline-secondary btn-sm"
+          id="modal-cancel-skill-btn"
+        ><i class="bi bi-x-circle me-1"></i>Cancel</button>
+        <button
+          type="submit"
+          class="btn btn-primary btn-sm px-3"
+          id="modal-save-skill-btn"
+        ><i class="bi bi-plus-circle me-1"></i>Save to Skills</button>
+      </div>
+    </form>
+  </dialog>
 </AdminLayout>
 
 <style>
@@ -1869,6 +1904,27 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
     background: rgba(18, 20, 28, 0.94) !important;
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
+  }
+
+  .skill-modal-dialog {
+    width: min(92vw, 460px);
+    max-width: 460px;
+    margin: auto;
+    color: var(--body-color, #fff);
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+  }
+
+  .skill-modal-dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  .skill-modal-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.72);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
 
   /* Markdown Editor Styles - Refined Dark Glassmorphism */
@@ -2241,9 +2297,13 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
   import { renderMarkdownSafe } from "../../utils/sanitize";
   import { ReadmeService, isReadmeUrl } from "../../services/readmeService";
   import { SmartEditorService } from "../../services/smartEditorService";
-  declare const bootstrap: any;
+  import { escapeHtml } from "../../utils/text";
 
-  document.addEventListener("DOMContentLoaded", () => {
+  function initAdminProjectsPage() {
+    const techContainer = document.getElementById("tech-inputs-container");
+    if (!techContainer || techContainer.dataset.adminInit === "1") return;
+    techContainer.dataset.adminInit = "1";
+
     const skillsScript = document.getElementById("admin-skills-data");
     const categoriesScript = document.getElementById("admin-categories-data");
     const iconMapScript = document.getElementById("admin-icon-map");
@@ -2260,13 +2320,29 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
 
     let pendingSkillName = "";
     let pendingInputEl: HTMLInputElement | null = null;
+    let isSavingSkill = false;
+    const dismissedSkillValues = new WeakMap<HTMLInputElement, string>();
+    const blurTimers = new WeakMap<HTMLInputElement, number>();
+
+    function clearBlurTimer(input: HTMLInputElement | null | undefined) {
+      if (!input) return;
+      const existing = blurTimers.get(input);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+        blurTimers.delete(input);
+      }
+    }
 
     // Modal elements
-    const modalEl = document.getElementById("addSkillModal");
-    const modalInstance =
-      modalEl && typeof bootstrap !== "undefined"
-        ? new bootstrap.Modal(modalEl)
-        : null;
+    const modalEl = document.getElementById(
+      "addSkillModal",
+    ) as HTMLDialogElement | null;
+    const modalForm = document.getElementById(
+      "add-skill-modal-form",
+    ) as HTMLFormElement | null;
+    const modalErrorEl = document.getElementById("modal-skill-error");
+    const modalCloseXBtn = document.getElementById("modal-close-x-btn");
+    const modalCancelBtn = document.getElementById("modal-cancel-skill-btn");
     const modalSkillNameDisplay = document.getElementById(
       "modal-skill-name-display",
     );
@@ -2277,7 +2353,69 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
     const modalNewCatInput = document.getElementById(
       "modal-new-category-input",
     ) as HTMLInputElement | null;
-    const modalSaveBtn = document.getElementById("modal-save-skill-btn");
+    const modalSaveBtn = document.getElementById(
+      "modal-save-skill-btn",
+    ) as HTMLButtonElement | null;
+
+    function showModalError(message: string) {
+      if (!modalErrorEl) return;
+      modalErrorEl.textContent = message;
+      modalErrorEl.classList.remove("d-none");
+    }
+
+    function clearModalError() {
+      if (!modalErrorEl) return;
+      modalErrorEl.textContent = "";
+      modalErrorEl.classList.add("d-none");
+    }
+
+    // Light-dismiss fallback for browsers without <dialog closedby="any">
+    if (modalEl && !("closedBy" in HTMLDialogElement.prototype)) {
+      const isOutsideDialog = (e: PointerEvent) => {
+        const rect = modalEl.getBoundingClientRect();
+        return (
+          e.clientX < rect.left ||
+          e.clientX > rect.right ||
+          e.clientY < rect.top ||
+          e.clientY > rect.bottom
+        );
+      };
+      let pressedOutside = false;
+      modalEl.addEventListener("pointerdown", (e) => {
+        pressedOutside = isOutsideDialog(e);
+      });
+      modalEl.addEventListener("pointerup", (e) => {
+        if (pressedOutside && isOutsideDialog(e)) {
+          modalEl.close("cancel");
+        }
+        pressedOutside = false;
+      });
+    }
+
+    modalCloseXBtn?.addEventListener("click", () => {
+      modalEl?.close("cancel");
+    });
+
+    modalCancelBtn?.addEventListener("click", () => {
+      modalEl?.close("cancel");
+    });
+
+    modalEl?.addEventListener("close", () => {
+      if (
+        modalEl.returnValue !== "saved" &&
+        pendingInputEl &&
+        pendingSkillName
+      ) {
+        dismissedSkillValues.set(
+          pendingInputEl,
+          pendingSkillName.toLowerCase(),
+        );
+      }
+      modalEl.returnValue = "";
+      pendingSkillName = "";
+      pendingInputEl = null;
+      clearModalError();
+    });
 
     function resolveIconUrl(name: string): { hasIcon: boolean; url: string } {
       const clean = name.trim().toLowerCase();
@@ -2296,7 +2434,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       if (entry.startsWith("devicon:")) {
         return {
           hasIcon: true,
-          url: `https://cdn.jsdelivr.net/gh/devicons/devicon@latest/icons/${entry.replace("devicon:", "")}.svg`,
+          url: `https://cdn.jsdelivr.net/gh/devicons/devicon@v2.16.0/icons/${entry.replace("devicon:", "")}.svg`,
         };
       }
       return {
@@ -2309,12 +2447,22 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       const iconWrap = row.querySelector(".skill-icon-wrap");
       if (!iconWrap) return;
       const { hasIcon, url } = resolveIconUrl(value);
+      iconWrap.textContent = "";
       if (hasIcon) {
-        iconWrap.innerHTML = `<img src="${url}" alt="${value}" class="tech-icon-img" loading="lazy" />`;
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = value;
+        img.className = "tech-icon-img";
+        img.loading = "lazy";
+        iconWrap.appendChild(img);
         iconWrap.setAttribute("data-tech-tooltip", value);
         iconWrap.setAttribute("title", value);
       } else {
-        iconWrap.innerHTML = `<span class="text-muted font-monospace small" style="font-size: 0.65rem;">txt</span>`;
+        const span = document.createElement("span");
+        span.className = "text-muted font-monospace small";
+        span.style.fontSize = "0.65rem";
+        span.textContent = "txt";
+        iconWrap.appendChild(span);
         if (value.trim()) {
           iconWrap.setAttribute("data-tech-tooltip", value);
           iconWrap.setAttribute("title", value);
@@ -2348,7 +2496,6 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         opt.textContent = "+ Create First Category...";
         modalCatSelect.appendChild(opt);
         modalNewCatWrap?.classList.remove("d-none");
-        modalNewCatInput?.focus();
         return;
       }
 
@@ -2368,6 +2515,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
 
     if (modalCatSelect) {
       modalCatSelect.addEventListener("change", () => {
+        clearModalError();
         if (modalCatSelect.value === "__new__") {
           modalNewCatWrap?.classList.remove("d-none");
           modalNewCatInput?.focus();
@@ -2377,10 +2525,18 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       });
     }
 
+    modalNewCatInput?.addEventListener("input", () => {
+      clearModalError();
+    });
+
     function openSkillModal(skillName: string, inputEl: HTMLInputElement) {
-      pendingSkillName = skillName.trim();
+      const trimmed = skillName.trim();
+      if (!trimmed || !modalEl || modalEl.open) return;
+
+      clearBlurTimer(inputEl);
+      pendingSkillName = trimmed;
       pendingInputEl = inputEl;
-      if (!pendingSkillName) return;
+      clearModalError();
 
       if (modalSkillNameDisplay)
         modalSkillNameDisplay.textContent = pendingSkillName;
@@ -2391,13 +2547,17 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       }
       if (modalNewCatInput) modalNewCatInput.value = "";
 
-      if (modalInstance) {
-        modalInstance.show();
+      modalEl.showModal();
+      if (dbCategories.length === 0 || modalCatSelect?.value === "__new__") {
+        modalNewCatInput?.focus();
+      } else {
+        modalCatSelect?.focus();
       }
     }
 
-    modalSaveBtn?.addEventListener("click", async () => {
-      if (!pendingSkillName) return;
+    modalForm?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (isSavingSkill || !pendingSkillName) return;
 
       let chosenCategory = modalCatSelect?.value;
       if (chosenCategory === "__new__" || !chosenCategory) {
@@ -2405,8 +2565,17 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       }
 
       if (!chosenCategory) {
+        showModalError("Please enter a category name.");
         modalNewCatInput?.focus();
         return;
+      }
+
+      clearModalError();
+      isSavingSkill = true;
+      if (modalSaveBtn) {
+        modalSaveBtn.disabled = true;
+        modalSaveBtn.innerHTML =
+          '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Saving...';
       }
 
       try {
@@ -2415,30 +2584,58 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         formData.append("name", pendingSkillName);
         formData.append("category", chosenCategory);
 
-        const res = await fetch("/admin", {
+        const res = await fetch(window.location.pathname, {
           method: "POST",
           body: formData,
         });
 
-        const result = await res.json();
-        if (result.success) {
-          skillsList.push({ name: pendingSkillName, category: chosenCategory });
-          if (!dbCategories.includes(chosenCategory)) {
-            dbCategories.push(chosenCategory);
-            dbCategories.sort();
-          }
-          if (pendingInputEl) {
-            const row = pendingInputEl.closest(
-              ".tech-row",
-            ) as HTMLElement | null;
-            if (row) updateRowIcon(row, pendingSkillName);
-          }
-
-          // Add newly registered skill to Quick Picks
-          const quickContainer = document.getElementById(
-            "quick-picks-container",
+        const contentType = res.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) {
+          showModalError(
+            "Unable to save skill (session may have expired). Please refresh and try again.",
           );
-          if (quickContainer) {
+          return;
+        }
+
+        const result = await res.json();
+        if (!res.ok || !result?.success) {
+          showModalError(
+            result?.error || "Failed to save skill to database. Please try again.",
+          );
+          return;
+        }
+
+        const alreadyListed = skillsList.some(
+          (s) => s.name.toLowerCase() === pendingSkillName.toLowerCase(),
+        );
+        if (!alreadyListed) {
+          skillsList.push({ name: pendingSkillName, category: chosenCategory });
+        }
+        if (!dbCategories.includes(chosenCategory)) {
+          dbCategories.push(chosenCategory);
+          dbCategories.sort();
+        }
+        if (pendingInputEl) {
+          dismissedSkillValues.delete(pendingInputEl);
+          const row = pendingInputEl.closest(
+            ".tech-row",
+          ) as HTMLElement | null;
+          if (row) updateRowIcon(row, pendingSkillName);
+        }
+
+        // Add newly registered skill to Quick Picks
+        const quickContainer = document.getElementById(
+          "quick-picks-container",
+        );
+        if (quickContainer) {
+          const chipExists = Array.from(
+            quickContainer.querySelectorAll<HTMLElement>(".skill-quick-chip"),
+          ).some(
+            (c) =>
+              (c.getAttribute("data-skill-name") || "").toLowerCase() ===
+              pendingSkillName.toLowerCase(),
+          );
+          if (!chipExists) {
             const { hasIcon, url } = resolveIconUrl(pendingSkillName);
             const newChip = document.createElement("button");
             newChip.type = "button";
@@ -2447,16 +2644,38 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
             newChip.setAttribute("data-skill-name", pendingSkillName);
             newChip.setAttribute("data-tech-tooltip", pendingSkillName);
             newChip.title = pendingSkillName;
-            newChip.innerHTML = `
-              <span class="skill-icon-wrap d-inline-flex align-items-center justify-content-center rounded-circle flex-shrink-0" style="width: 14px; height: 14px; border: none; background: transparent;">
-                ${
-                  hasIcon
-                    ? `<img src="${url}" alt="${pendingSkillName}" class="tech-icon-img" style="width: 11px; height: 11px;" loading="lazy" />`
-                    : `<span style="font-size: 0.55rem;">●</span>`
-                }
-              </span>
-              <span style="font-size: 0.72rem;">${pendingSkillName}</span>
-            `;
+
+            const iconSpan = document.createElement("span");
+            iconSpan.className =
+              "skill-icon-wrap d-inline-flex align-items-center justify-content-center rounded-circle flex-shrink-0";
+            iconSpan.style.width = "14px";
+            iconSpan.style.height = "14px";
+            iconSpan.style.border = "none";
+            iconSpan.style.background = "transparent";
+
+            if (hasIcon) {
+              const img = document.createElement("img");
+              img.src = url;
+              img.alt = pendingSkillName;
+              img.className = "tech-icon-img";
+              img.style.width = "11px";
+              img.style.height = "11px";
+              img.loading = "lazy";
+              iconSpan.appendChild(img);
+            } else {
+              const dot = document.createElement("span");
+              dot.style.fontSize = "0.55rem";
+              dot.textContent = "●";
+              iconSpan.appendChild(dot);
+            }
+
+            const labelSpan = document.createElement("span");
+            labelSpan.style.fontSize = "0.72rem";
+            labelSpan.textContent = pendingSkillName;
+
+            newChip.appendChild(iconSpan);
+            newChip.appendChild(labelSpan);
+
             bindQuickChip(newChip);
             const noMatchEl = document.getElementById("no-quick-picks-msg");
             if (noMatchEl) {
@@ -2465,12 +2684,20 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
               quickContainer.appendChild(newChip);
             }
           }
-          filterQuickPicks("");
-
-          if (modalInstance) modalInstance.hide();
         }
+        filterQuickPicks("");
+
+        modalEl?.close("saved");
       } catch (err) {
         console.error("Failed to auto-save skill:", err);
+        showModalError("Network error while saving skill. Please try again.");
+      } finally {
+        isSavingSkill = false;
+        if (modalSaveBtn) {
+          modalSaveBtn.disabled = false;
+          modalSaveBtn.innerHTML =
+            '<i class="bi bi-plus-circle me-1"></i>Save to Skills';
+        }
       }
     });
 
@@ -2521,6 +2748,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       const input: HTMLInputElement = inputEl;
 
       input.addEventListener("input", () => {
+        dismissedSkillValues.delete(input);
         activeTechInput = input;
         updateRowIcon(row, input.value);
         filterQuickPicks(input.value);
@@ -2532,16 +2760,28 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       });
 
       input.addEventListener("blur", () => {
-        setTimeout(() => {
-          if (
-            document.activeElement &&
-            !document.activeElement.classList.contains("tech-stack-input")
-          ) {
+        clearBlurTimer(input);
+        const timerId = window.setTimeout(() => {
+          blurTimers.delete(input);
+          if (!input.isConnected || modalEl?.open) return;
+
+          const focused = document.activeElement;
+          if (focused && !focused.classList.contains("tech-stack-input")) {
             filterQuickPicks("");
+          }
+
+          if (
+            focused &&
+            (modalEl?.contains(focused) ||
+              focused.closest(".remove-input-btn") ||
+              focused.closest(".skill-quick-chip"))
+          ) {
+            return;
           }
 
           const trimmed = input.value.trim();
           if (!trimmed) return;
+          if (dismissedSkillValues.get(input) === trimmed.toLowerCase()) return;
 
           const exists = skillsList.some(
             (s) => s.name.toLowerCase() === trimmed.toLowerCase(),
@@ -2549,12 +2789,15 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
           if (!exists) {
             openSkillModal(trimmed, input);
           }
-        }, 200);
+        }, 180);
+        blurTimers.set(input, timerId);
       });
 
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
+          clearBlurTimer(input);
+          dismissedSkillValues.delete(input);
           const trimmed = input.value.trim();
           if (trimmed) {
             const exists = skillsList.some(
@@ -2598,6 +2841,9 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
 
         const removeBtn = row.querySelector(".remove-input-btn");
         removeBtn?.addEventListener("click", () => {
+          clearBlurTimer(
+            row.querySelector<HTMLInputElement>(".tech-stack-input"),
+          );
           const container = row.parentElement;
           row.remove();
           updateRemoveButtons(container);
@@ -2640,7 +2886,6 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
       .forEach(setupTechInputRow);
 
     // Initial remove buttons state
-    const techContainer = document.getElementById("tech-inputs-container");
     const imageContainer = document.getElementById("image-inputs-container");
 
     document.querySelectorAll(".remove-input-btn").forEach((btn) => {
@@ -2648,6 +2893,11 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         const target = e.currentTarget as HTMLElement;
         const row =
           target.closest(".tech-row") || target.closest(".input-group");
+        if (row) {
+          clearBlurTimer(
+            row.querySelector<HTMLInputElement>(".tech-stack-input"),
+          );
+        }
         const container = row?.parentElement as HTMLElement | null;
         row?.remove();
         updateRemoveButtons(container);
@@ -2818,7 +3068,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
           if (githubUrlStatus) {
             githubUrlStatus.classList.remove("text-info");
             githubUrlStatus.classList.add("text-success");
-            githubUrlStatus.innerHTML = `<i class="bi bi-check-circle me-1"></i>Found ${data.languages.length} languages (${data.languages.join(", ")}).`;
+            githubUrlStatus.innerHTML = `<i class="bi bi-check-circle me-1" aria-hidden="true"></i>Found ${data.languages.length} languages (${escapeHtml(data.languages.join(", "))}).`;
           }
         } else {
           if (githubUrlStatus) {
@@ -2918,9 +3168,11 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
     }
 
     let previewDebounceTimer: any = null;
+    let previewRenderToken = 0;
 
     async function renderMdPreview() {
       if (!mdTextarea || !mdPreview) return;
+      const myToken = ++previewRenderToken;
       const raw = mdTextarea.value.trim();
       if (!raw) {
         mdPreview.innerHTML =
@@ -2930,23 +3182,25 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
 
       // Check if user entered a README link directly
       if (isReadmeUrl(raw)) {
+        const safeRaw = escapeHtml(raw);
         mdPreview.innerHTML = `
           <div class="d-flex align-items-center gap-2 text-info small py-3">
-            <span class="spinner-border spinner-border-sm" role="status"></span>
-            <span>Fetching live README from <code>${raw}</code>...</span>
+            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            <span>Fetching live README from <code>${safeRaw}</code>...</span>
           </div>
         `;
         const { markdown: text, error } = await ReadmeService.fetchReadme(raw);
+        if (myToken !== previewRenderToken) return;
         if (text) {
           const html = renderMarkdownSafe(text);
           mdPreview.innerHTML = `
             <div class="p-2 mb-3 rounded-3 border border-secondary border-opacity-50 bg-black bg-opacity-40 d-flex align-items-center justify-content-between flex-wrap gap-2">
               <div class="d-flex align-items-center gap-2">
-                <i class="bi bi-github text-accent"></i>
-                <span class="small text-light font-monospace" style="font-size: 0.75rem;">Live README Linked (${raw})</span>
+                <i class="bi bi-github text-accent" aria-hidden="true"></i>
+                <span class="small text-light font-monospace" style="font-size: 0.75rem;">Live README Linked (${safeRaw})</span>
               </div>
               <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="md-expand-linked-btn" style="font-size: 0.72rem;">
-                <i class="bi bi-file-earmark-arrow-down me-1"></i>Load Raw Markdown into Text Box
+                <i class="bi bi-file-earmark-arrow-down me-1" aria-hidden="true"></i>Load Raw Markdown into Text Box
               </button>
             </div>
             ${html}
@@ -2963,7 +3217,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         } else {
           mdPreview.innerHTML = `
             <div class="p-3 text-warning small border border-warning border-opacity-25 rounded-3 bg-dark">
-              <i class="bi bi-exclamation-triangle me-1"></i>Could not load README from URL: ${error || "Unknown error"}
+              <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>Could not load README from URL: ${escapeHtml(error || "Unknown error")}
             </div>
           `;
         }
@@ -2974,7 +3228,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         const html = renderMarkdownSafe(raw);
         mdPreview.innerHTML = html;
       } catch (err) {
-        mdPreview.innerHTML = `<div class="text-danger small">Markdown render error: ${err}</div>`;
+        mdPreview.innerHTML = `<div class="text-danger small">Markdown render error: ${escapeHtml(String(err))}</div>`;
       }
     }
 
@@ -3188,7 +3442,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         if (mdReadmeStatus) {
           mdReadmeStatus.className =
             "small mt-2 p-2 rounded-2 bg-danger bg-opacity-25 text-danger border border-danger border-opacity-50";
-          mdReadmeStatus.innerHTML = `<i class="bi bi-x-circle me-1"></i>${error || "Failed to fetch README."}`;
+          mdReadmeStatus.innerHTML = `<i class="bi bi-x-circle me-1" aria-hidden="true"></i>${escapeHtml(error || "Failed to fetch README.")}`;
           mdReadmeStatus.classList.remove("d-none");
         }
       }
@@ -3257,12 +3511,17 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
           fd.append("repo_name", repoName);
           fd.append("visible", sw.checked ? "true" : "false");
 
-          await fetch(window.location.pathname, { method: "POST", body: fd });
+          const res = await fetch(window.location.pathname, { method: "POST", body: fd });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json().catch(() => ({ success: false }));
+          if (!data?.success) throw new Error("Failed");
           if (ghSaveBadge) {
             ghSaveBadge.textContent = `${repoName}: ${sw.checked ? "Shown" : "Hidden"}`;
           }
         } catch {
-          if (ghSaveBadge) ghSaveBadge.textContent = "Click Save GitHub Settings";
+          sw.checked = !sw.checked;
+          updateRepoCardStyle(sw);
+          if (ghSaveBadge) ghSaveBadge.textContent = `Failed to update ${repoName}`;
         }
       });
     });
@@ -3299,12 +3558,13 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
 
         const isCurrentlyFeatured = btn.dataset.featured === "true";
         const willBeFeatured = !isCurrentlyFeatured;
-        const cb = btn.querySelector<HTMLInputElement>(".gh-featured-checkbox");
+        const cb = btn.parentElement?.querySelector<HTMLInputElement>(".gh-featured-checkbox") ?? null;
         const icon = btn.querySelector("i");
         const textSpan = btn.querySelector(".gh-featured-text");
 
         // Optimistic UI update
         btn.dataset.featured = willBeFeatured ? "true" : "false";
+        btn.setAttribute("aria-pressed", willBeFeatured ? "true" : "false");
         if (cb) cb.checked = willBeFeatured;
 
         if (willBeFeatured) {
@@ -3338,6 +3598,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         } catch (err) {
           // Revert optimistic update on failure
           btn.dataset.featured = isCurrentlyFeatured ? "true" : "false";
+          btn.setAttribute("aria-pressed", isCurrentlyFeatured ? "true" : "false");
           if (cb) cb.checked = isCurrentlyFeatured;
           if (isCurrentlyFeatured) {
             btn.classList.remove("btn-outline-secondary", "text-muted");
@@ -3393,7 +3654,10 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
           fd.append("repo_name", repoName);
           fd.append("languages", languages);
 
-          await fetch(window.location.pathname, { method: "POST", body: fd });
+          const res = await fetch(window.location.pathname, { method: "POST", body: fd });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json().catch(() => ({ success: false }));
+          if (!data?.success) throw new Error("Failed");
           if (ghSaveBadge) {
             ghSaveBadge.textContent = `${repoName}: Languages updated`;
           }
@@ -3421,7 +3685,8 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         fd.append("action_type", "add_custom_github_repo");
         fd.append("custom_repo_url", val);
 
-        await fetch(window.location.pathname, { method: "POST", body: fd });
+        const res = await fetch(window.location.pathname, { method: "POST", body: fd });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         window.location.reload();
       } catch {
         addCollabBtn.removeAttribute("disabled");
@@ -3465,5 +3730,7 @@ Detailed write-up of engineering decisions, technical trade-offs, and outcomes..
         singleImportForm.submit();
       });
     });
-  });
+  }
+
+  document.addEventListener("astro:page-load", initAdminProjectsPage);
 </script>

@@ -27,6 +27,78 @@ export interface ReadmeFetchResult {
 
 /** Default cap on a single README fetch so a slow host cannot hang a request. */
 const DEFAULT_README_TIMEOUT_MS = 8000;
+const MAX_README_BYTES = 1_000_000;
+const ALLOWED_README_HOSTS = new Set([
+  'github.com',
+  'raw.githubusercontent.com',
+  'gist.githubusercontent.com',
+]);
+
+function parseAllowedGithubUrl(input: string): URL | null {
+  try {
+    const parsed = new URL(input.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (!ALLOWED_README_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    parsed.protocol = 'https:';
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
+  const declared = Number(res.headers.get('content-length') || 0);
+  if (declared && declared > maxBytes) {
+    throw new Error('README file exceeds maximum allowed size.');
+  }
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const text = await res.text();
+    if (text.length > maxBytes) throw new Error('README file exceeds maximum allowed size.');
+    return text;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const decoder = new TextDecoder('utf-8');
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error('README file exceeds maximum allowed size.');
+    }
+    chunks.push(value);
+  }
+  return chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join('') + decoder.decode();
+}
+
+async function fetchAllowedReadmeUrl(
+  rawUrl: string,
+  headers: Record<string, string>,
+  signal: AbortSignal | undefined,
+  maxRedirects = 3
+): Promise<Response> {
+  let current = parseAllowedGithubUrl(rawUrl);
+  if (!current) {
+    throw new Error('Only GitHub README URLs are allowed.');
+  }
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const res = await fetch(current.href, { headers, signal, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return res;
+      const next = parseAllowedGithubUrl(new URL(location, current).href);
+      if (!next) throw new Error('Redirect target is not an allowed GitHub host.');
+      current = next;
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Too many redirects while fetching README.');
+}
 
 /** In-memory cache for fetched READMEs (10-minute TTL) to avoid redundant GitHub API requests. */
 interface ReadmeCacheEntry {
@@ -49,7 +121,14 @@ export class ReadmeService {
     if (!text) return false;
     const trimmed = text.trim();
     if (trimmed.includes('\n') || trimmed.includes(' ')) return false;
-    return /^https?:\/\/(?:github\.com\/[^/\s]+\/[^/\s]+(?:\/.*)?|raw\.githubusercontent\.com\/[^\s]+|gist\.githubusercontent\.com\/[^\s]+|.*\.md)$/i.test(trimmed);
+    const parsed = parseAllowedGithubUrl(trimmed);
+    if (!parsed) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'github.com') {
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      return segments.length >= 2;
+    }
+    return parsed.pathname.length > 1;
   }
 
   /**
@@ -60,15 +139,21 @@ export class ReadmeService {
     const trimmed = inputUrl.trim();
     if (!trimmed) return { rawUrl: '', rawBase: '', originalUrl: inputUrl };
 
-    // Case 1: Already a raw URL
-    if (trimmed.includes('raw.githubusercontent.com') || trimmed.includes('gist.githubusercontent.com')) {
-      const lastSlash = trimmed.lastIndexOf('/');
-      const rawBase = lastSlash !== -1 ? trimmed.substring(0, lastSlash + 1) : '';
-      return { rawUrl: trimmed, rawBase, originalUrl: inputUrl };
+    const parsed = parseAllowedGithubUrl(trimmed);
+    if (!parsed) return { rawUrl: '', rawBase: '', originalUrl: inputUrl };
+
+    const host = parsed.hostname.toLowerCase();
+    const normalizedHref = parsed.href;
+
+    // Case 1: Already a raw GitHub / Gist URL
+    if (host === 'raw.githubusercontent.com' || host === 'gist.githubusercontent.com') {
+      const lastSlash = normalizedHref.lastIndexOf('/');
+      const rawBase = lastSlash !== -1 ? normalizedHref.substring(0, lastSlash + 1) : '';
+      return { rawUrl: normalizedHref, rawBase, originalUrl: inputUrl };
     }
 
     // Case 2: GitHub blob URL e.g. https://github.com/owner/repo/blob/branch/path/to/README.md
-    const blobMatch = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/i);
+    const blobMatch = parsed.pathname.match(/^\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/i);
     if (blobMatch) {
       const [, owner, repo, branch, path] = blobMatch;
       const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`;
@@ -78,7 +163,7 @@ export class ReadmeService {
     }
 
     // Case 3: GitHub repository URL e.g. https://github.com/owner/repo
-    const repoMatch = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git|\/)?$/i);
+    const repoMatch = parsed.pathname.match(/^\/([^/]+)\/([^/]+?)(?:\.git|\/)?$/i);
     if (repoMatch) {
       const [, owner, repo] = repoMatch;
       const rawBase = `https://raw.githubusercontent.com/${owner}/${repo}/HEAD/`;
@@ -86,10 +171,7 @@ export class ReadmeService {
       return { rawUrl, rawBase, owner, repo, branch: 'HEAD', path: 'README.md', originalUrl: inputUrl };
     }
 
-    // Case 4: Any other direct URL
-    const lastSlash = trimmed.lastIndexOf('/');
-    const rawBase = lastSlash !== -1 ? trimmed.substring(0, lastSlash + 1) : '';
-    return { rawUrl: trimmed, rawBase, originalUrl: inputUrl };
+    return { rawUrl: '', rawBase: '', originalUrl: inputUrl };
   }
 
   /**
@@ -180,17 +262,18 @@ export class ReadmeService {
 
     const promise = (async (): Promise<ReadmeFetchResult> => {
       try {
-        let res = await fetch(resolution.rawUrl, {
-          headers: fetchHeaders,
-          signal: ReadmeService.buildSignal(options)
-        });
+        let res = await fetchAllowedReadmeUrl(
+          resolution.rawUrl,
+          fetchHeaders,
+          ReadmeService.buildSignal(options)
+        );
 
         // Branch fallback: If HEAD returns 404, fallback to main or master
         if (!res.ok && resolution.rawUrl.endsWith('/HEAD/README.md') && options.allowFallbackBranches !== false) {
           const mainUrl = resolution.rawUrl.replace('/HEAD/README.md', '/main/README.md');
-          const mainRes = await fetch(mainUrl, { headers: fetchHeaders, signal: ReadmeService.buildSignal(options) });
+          const mainRes = await fetchAllowedReadmeUrl(mainUrl, fetchHeaders, ReadmeService.buildSignal(options));
           if (mainRes.ok) {
-            const mainText = await mainRes.text();
+            const mainText = await readResponseTextCapped(mainRes, MAX_README_BYTES);
             const cleanText = this.rewriteRelativeMarkdownPaths(mainText, resolution.rawBase.replace('/HEAD/', '/main/'));
             const result: ReadmeFetchResult = {
               success: true,
@@ -204,9 +287,9 @@ export class ReadmeService {
           }
 
           const masterUrl = resolution.rawUrl.replace('/HEAD/README.md', '/master/README.md');
-          const masterRes = await fetch(masterUrl, { headers: fetchHeaders, signal: ReadmeService.buildSignal(options) });
+          const masterRes = await fetchAllowedReadmeUrl(masterUrl, fetchHeaders, ReadmeService.buildSignal(options));
           if (masterRes.ok) {
-            const masterText = await masterRes.text();
+            const masterText = await readResponseTextCapped(masterRes, MAX_README_BYTES);
             const cleanText = this.rewriteRelativeMarkdownPaths(masterText, resolution.rawBase.replace('/HEAD/', '/master/'));
             const result: ReadmeFetchResult = {
               success: true,
@@ -231,7 +314,7 @@ export class ReadmeService {
           };
         }
 
-        const text = await res.text();
+        const text = await readResponseTextCapped(res, MAX_README_BYTES);
         const cleanMarkdown = this.rewriteRelativeMarkdownPaths(text, resolution.rawBase);
 
         const result: ReadmeFetchResult = {

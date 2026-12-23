@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { supabase } from '../utils/supabase';
 import { GitHubProjectsService } from '../services/githubProjectsService';
+import { escapeXml } from '../utils/text';
 
 export const prerender = false;
 
@@ -21,7 +22,7 @@ export const GET: APIRoute = async ({ site }) => {
     const { projects } = await GitHubProjectsService.getPortfolioProjects(supabase);
     if (Array.isArray(projects)) {
       projectUrls = projects.map((p) => ({
-        url: `${origin}/projects/${p.slug || p.id}`,
+        url: `${origin}/projects/${encodeURIComponent(String(p.slug || p.id))}`,
         priority: p.featured ? '0.85' : '0.7',
         changefreq: 'monthly',
       }));
@@ -37,7 +38,7 @@ export const GET: APIRoute = async ({ site }) => {
 ${allUrls
   .map(
     (page) => `  <url>
-    <loc>${page.url}</loc>
+    <loc>${escapeXml(page.url)}</loc>
     <lastmod>${now}</lastmod>
     <changefreq>${page.changefreq}</changefreq>
     <priority>${page.priority}</priority>

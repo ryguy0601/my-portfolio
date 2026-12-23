@@ -1,4 +1,6 @@
 // src/utils/resumeHtmlBuilder.ts
+import { escapeHtml, safeHttpUrl } from './text';
+
 export interface ResumePrintPayload {
   name?: string;
   location?: string;
@@ -21,14 +23,17 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
   const isCompact = data.compactMode ? 'compact-mode' : '';
 
   const contactList: string[] = [];
-  if (data.location) contactList.push(data.location);
-  if (data.phone) contactList.push(data.phone);
-  if (data.email) contactList.push(data.email);
+  if (data.location) contactList.push(escapeHtml(data.location));
+  if (data.phone) contactList.push(escapeHtml(data.phone));
+  if (data.email) contactList.push(escapeHtml(data.email));
 
   const linksList: string[] = [];
-  if (data.linkedin) linksList.push(`<a href="${data.linkedin}" target="_blank">LinkedIn</a>`);
-  if (data.github) linksList.push(`<a href="${data.github}" target="_blank">GitHub</a>`);
-  if (data.portfolio) linksList.push(`<a href="${data.portfolio}" target="_blank">Portfolio</a>`);
+  const linkedinHref = safeHttpUrl(data.linkedin, true);
+  const githubHref = safeHttpUrl(data.github, true);
+  const portfolioHref = safeHttpUrl(data.portfolio, true);
+  if (linkedinHref) linksList.push(`<a href="${escapeHtml(linkedinHref)}" target="_blank" rel="noopener noreferrer">LinkedIn</a>`);
+  if (githubHref) linksList.push(`<a href="${escapeHtml(githubHref)}" target="_blank" rel="noopener noreferrer">GitHub</a>`);
+  if (portfolioHref) linksList.push(`<a href="${escapeHtml(portfolioHref)}" target="_blank" rel="noopener noreferrer">Portfolio</a>`);
 
   // Group skills
   const groupedSkills: Record<string, string[]> = {};
@@ -52,11 +57,11 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
     return `
       <div class="exp-item">
         <div class="exp-header">
-          <span><strong>${exp.company}</strong> — ${exp.role}</span>
-          <span class="date">${exp.start_date} – ${exp.end_date || 'Present'}</span>
+          <span><strong>${escapeHtml(exp.company)}</strong> — ${escapeHtml(exp.role)}</span>
+          <span class="date">${escapeHtml(exp.start_date)} – ${escapeHtml(exp.end_date || 'Present')}</span>
         </div>
         <ul>
-          ${bullets.map((b: string) => `<li>${b}</li>`).join('')}
+          ${bullets.map((b: string) => `<li>${escapeHtml(b)}</li>`).join('')}
         </ul>
       </div>
     `;
@@ -67,15 +72,16 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
       .split(/\r?\n/)
       .map((l: string) => l.trim())
       .filter(Boolean);
+    const projGhHref = safeHttpUrl(proj.github_url, true);
 
     return `
       <div class="proj-item">
         <div class="proj-header">
-          <span><strong>${proj.title}</strong> ${proj.tech_stack ? `— <span class="tech">${proj.tech_stack}</span>` : ''}</span>
-          ${proj.github_url ? `<a href="${proj.github_url}" target="_blank">GitHub</a>` : ''}
+          <span><strong>${escapeHtml(proj.title)}</strong> ${proj.tech_stack ? `— <span class="tech">${escapeHtml(proj.tech_stack)}</span>` : ''}</span>
+          ${projGhHref ? `<a href="${escapeHtml(projGhHref)}" target="_blank" rel="noopener noreferrer">GitHub</a>` : ''}
         </div>
         <ul>
-          ${bullets.map((b: string) => `<li>${b}</li>`).join('')}
+          ${bullets.map((b: string) => `<li>${escapeHtml(b)}</li>`).join('')}
         </ul>
       </div>
     `;
@@ -85,7 +91,7 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${data.name || 'Resume'} - Print</title>
+  <title>${escapeHtml(data.name || 'Resume')} - Print</title>
   <style>
     @page {
       size: letter portrait;
@@ -162,7 +168,7 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
       color: #4b5563;
       font-size: 8.5pt;
     }
-    .compact-mode body {
+    body.compact-mode {
       font-size: 9pt;
       line-height: 1.25;
     }
@@ -198,15 +204,15 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
 <body class="${styleClass} ${isCompact}">
   <div class="sheet">
     <div class="header text-center">
-      <h1>${data.name || 'RYAN CUCCURULLO'}</h1>
+      <h1>${escapeHtml(data.name || 'RYAN CUCCURULLO')}</h1>
       <div class="contact">${contactList.join(' &bull; ')}</div>
       <div class="links">${linksList.join(' &bull; ')}</div>
     </div>
 
     ${summaryBullets.length > 0 ? `
       <div class="section-title">Professional Summary</div>
-      ${summaryBullets.length === 1 ? `<p style="margin: 0 0 6px 0;">${summaryBullets[0]}</p>` : `
-        <ul>${summaryBullets.map(b => `<li>${b}</li>`).join('')}</ul>
+      ${summaryBullets.length === 1 ? `<p style="margin: 0 0 6px 0;">${escapeHtml(summaryBullets[0])}</p>` : `
+        <ul>${summaryBullets.map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>
       `}
     ` : ''}
 
@@ -214,7 +220,7 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
       <div class="section-title">Technical Skills</div>
       <div style="font-size: 8.5pt; margin-bottom: 6px;">
         ${Object.entries(groupedSkills).map(([cat, list]) => `
-          <div><strong>${cat}:</strong> ${list.join(', ')}</div>
+          <div><strong>${escapeHtml(cat)}:</strong> ${list.map(escapeHtml).join(', ')}</div>
         `).join('')}
       </div>
     ` : ''}
@@ -231,7 +237,7 @@ export function buildResumePrintHtml(data: ResumePrintPayload): string {
 
     ${data.education ? `
       <div class="section-title">Education</div>
-      <div style="font-size: 8.5pt; white-space: pre-line;">${data.education}</div>
+      <div style="font-size: 8.5pt; white-space: pre-line;">${escapeHtml(data.education)}</div>
     ` : ''}
   </div>
 </body>

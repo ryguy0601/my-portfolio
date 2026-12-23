@@ -25,7 +25,7 @@ const DROP_CONTENT_TAGS = new Set([
 const GLOBAL_ALLOWED_ATTRS = new Set(['class', 'id']);
 
 const TAG_ALLOWED_ATTRS: Record<string, Set<string>> = {
-  a: new Set(['href', 'name', 'target', 'rel', 'title']),
+  a: new Set(['href', 'target', 'rel', 'title']),
   img: new Set(['src', 'alt', 'title', 'width', 'height', 'loading']),
   th: new Set(['align', 'colspan', 'rowspan']),
   td: new Set(['align', 'colspan', 'rowspan']),
@@ -148,6 +148,7 @@ function isSafeUrl(rawValue: string, tagName: string): boolean {
 
 interface ParsedTag {
   isClosing: boolean;
+  isSelfClosing: boolean;
   tagName: string;
   attrs: Array<[string, string | null]>;
   nextIndex: number;
@@ -200,11 +201,11 @@ function parseTagAt(html: string, start: number): ParsedTag | null {
     if (i >= len) return null;
 
     if (html[i] === '>') {
-      return { isClosing, tagName, attrs, nextIndex: i + 1 };
+      return { isClosing, isSelfClosing: false, tagName, attrs, nextIndex: i + 1 };
     }
 
     if (html[i] === '/' && html[i + 1] === '>') {
-      return { isClosing, tagName, attrs, nextIndex: i + 2 };
+      return { isClosing, isSelfClosing: true, tagName, attrs, nextIndex: i + 2 };
     }
 
     // Ignore stray slashes before attributes
@@ -304,6 +305,26 @@ function buildSanitizedAttrs(tagName: string, attrs: Array<[string, string | nul
       continue;
     }
 
+    if ((rawName === 'width' || rawName === 'height') && tagName === 'img' && !/^\d{1,4}$/.test(decodedVal.trim())) {
+      continue;
+    }
+
+    if (rawName === 'id') {
+      const cleanedId = decodedVal.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!cleanedId) continue;
+      kept.set(rawName, cleanedId.startsWith('user-content-') ? cleanedId : `user-content-${cleanedId}`);
+      continue;
+    }
+
+    if (rawName === 'class') {
+      const safeClasses = decodedVal
+        .split(/\s+/)
+        .filter((cls) => /^language-[a-z0-9_+-]+$/i.test(cls) || /^markdown-alert(?:-[a-z]+)?$/i.test(cls));
+      if (safeClasses.length === 0) continue;
+      kept.set(rawName, safeClasses.join(' '));
+      continue;
+    }
+
     kept.set(rawName, decodedVal);
   }
 
@@ -379,11 +400,11 @@ export function sanitizeHtml(html: string): string {
       continue;
     }
 
-    const { isClosing, tagName, attrs, nextIndex } = parsed;
+    const { isClosing, isSelfClosing, tagName, attrs, nextIndex } = parsed;
     i = nextIndex;
 
     if (dropStack.length > 0) {
-      if (!isClosing && DROP_CONTENT_TAGS.has(tagName)) {
+      if (!isClosing && !isSelfClosing && DROP_CONTENT_TAGS.has(tagName)) {
         dropStack.push(tagName);
       } else if (isClosing) {
         for (let idx = dropStack.length - 1; idx >= 0; idx--) {
@@ -397,7 +418,7 @@ export function sanitizeHtml(html: string): string {
     }
 
     if (!isClosing && DROP_CONTENT_TAGS.has(tagName)) {
-      dropStack.push(tagName);
+      if (!isSelfClosing) dropStack.push(tagName);
       continue;
     }
 

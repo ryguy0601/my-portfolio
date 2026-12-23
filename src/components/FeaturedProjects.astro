@@ -4,7 +4,7 @@ import TechBadgeList from './TechBadgeList.astro';
 import type { Project } from '../utils/projects';
 import { parseProjectImages } from '../utils/projects';
 import { splitLines } from '../utils/text';
-import { getBaseUrl } from '../utils/url';
+import { getBaseUrl, getAdminUrl } from '../utils/url';
 
 interface Props {
   projects: Project[] | null;
@@ -13,6 +13,7 @@ interface Props {
 
 const { projects = [], showArchiveLink = true } = Astro.props;
 const baseUrl = getBaseUrl();
+const adminUrl = getAdminUrl();
 const totalProjects = projects ? projects.length : 0;
 ---
 
@@ -268,7 +269,7 @@ const totalProjects = projects ? projects.length : 0;
       <div class="row justify-content-center">
         <div class="col-lg-8">
           <div class="card bg-dark border border-secondary text-center p-5 rounded-4">
-            <p class="text-muted mb-0">No featured projects found. Go to the <a href={`${baseUrl}admin`} class="text-accent text-decoration-none">Admin Dashboard</a> and check "Feature on Homepage" for your projects!</p>
+            <p class="text-muted mb-0">No featured projects found. Go to the <a href={adminUrl} class="text-accent text-decoration-none">Admin Dashboard</a> and check "Feature on Homepage" for your projects!</p>
           </div>
         </div>
       </div>
@@ -277,7 +278,12 @@ const totalProjects = projects ? projects.length : 0;
 </section>
 
 <script>
+  let showcaseCleanup: (() => void) | null = null;
+
   function setupResponsiveShowcase() {
+    showcaseCleanup?.();
+    showcaseCleanup = null;
+
     const wrapper = document.getElementById('featuredShowcaseWrapper');
     if (!wrapper) return;
     if (wrapper.dataset.initialized === 'true') return;
@@ -290,6 +296,11 @@ const totalProjects = projects ? projects.length : 0;
     const indicatorsContainer = document.getElementById('showcaseIndicators');
 
     if (!track || !viewport) return;
+    const trackEl: HTMLElement = track;
+    const viewportEl: HTMLElement = viewport;
+
+    const controller = new AbortController();
+    const { signal } = controller;
 
     const cards = Array.from(track.querySelectorAll<HTMLElement>('.showcase-col'));
     const totalCards = cards.length;
@@ -303,7 +314,7 @@ const totalProjects = projects ? projects.length : 0;
 
     // Dynamically calculate capacity: how many cards fit across based on viewport width
     function getCardsCapacity(): number {
-      const width = viewport.clientWidth || window.innerWidth;
+      const width = viewportEl.clientWidth || window.innerWidth;
       if (width < 580) {
         return 1; // 1 card across on mobile phones
       } else if (width < 880) {
@@ -348,14 +359,14 @@ const totalProjects = projects ? projects.length : 0;
 
     function goToStep(stepIndex: number) {
       if (totalSteps <= 1) {
-        track.style.transform = 'translateX(0%)';
+        trackEl.style.transform = 'translateX(0%)';
         return;
       }
 
       currentStep = (stepIndex + totalSteps) % totalSteps;
       const cardPercent = 100 / cardsPerPage;
       const shiftPercent = currentStep * cardPercent;
-      track.style.transform = `translateX(-${shiftPercent}%)`;
+      trackEl.style.transform = `translateX(-${shiftPercent}%)`;
 
       if (indicatorsContainer) {
         const dots = indicatorsContainer.querySelectorAll('.carousel-dot');
@@ -376,8 +387,8 @@ const totalProjects = projects ? projects.length : 0;
       cardsPerPage = Math.min(Math.max(1, visibleCount), fitCount);
       if (cardsPerPage < 1) cardsPerPage = 1;
 
-      track.style.setProperty('--cards-per-page', String(cardsPerPage));
-      track.setAttribute('data-cards-per-page', String(cardsPerPage));
+      trackEl.style.setProperty('--cards-per-page', String(cardsPerPage));
+      trackEl.setAttribute('data-cards-per-page', String(cardsPerPage));
 
       maxShiftIndex = Math.max(0, visibleCount - cardsPerPage);
       totalSteps = maxShiftIndex + 1;
@@ -473,13 +484,13 @@ const totalProjects = projects ? projects.length : 0;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(updateLayout, 60);
-    });
+    }, { signal });
 
     // Page visibility listener
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) stopAutoPlay();
       else startAutoPlay();
-    });
+    }, { signal });
 
     // Touch / tap support for mobile viewports to toggle overlay
     cards.forEach((col) => {
@@ -491,7 +502,7 @@ const totalProjects = projects ? projects.length : 0;
         const target = e.target as HTMLElement;
         if (target.closest('a, button, .gallery-nav-btn, .gallery-counter-badge')) return;
         overlay.classList.toggle('is-active-overlay');
-      });
+      }, { signal });
     });
 
     document.addEventListener('click', (e) => {
@@ -501,7 +512,7 @@ const totalProjects = projects ? projects.length : 0;
           el.classList.remove('is-active-overlay');
         });
       }
-    });
+    }, { signal });
 
     // Skill filter state & function
     const filterBanner = document.getElementById('skillFilterBanner');
@@ -527,7 +538,7 @@ const totalProjects = projects ? projects.length : 0;
           const stack = (col.getAttribute('data-tech-stack') || '').toLowerCase();
           const title = (col.getAttribute('data-project-title') || '').toLowerCase();
           // Check if skill is in tech_stack tags or in title
-          const stackItems = stack.split(',').map((s) => s.trim());
+          const stackItems = stack.split(',').map((s) => s.trim()).filter(Boolean);
           const isMatch = stackItems.some((s) => s === query || s.includes(query) || query.includes(s)) || title.includes(query);
 
           if (isMatch) {
@@ -567,7 +578,13 @@ const totalProjects = projects ? projects.length : 0;
       if (skill) {
         applySkillFilter(skill);
       }
-    }) as EventListener);
+    }) as EventListener, { signal });
+
+    showcaseCleanup = () => {
+      stopAutoPlay();
+      clearTimeout(resizeTimer);
+      controller.abort();
+    };
 
     // Check if initial URL contains ?skill=
     const initialSkillParam = new URLSearchParams(window.location.search).get('skill');
@@ -635,11 +652,10 @@ const totalProjects = projects ? projects.length : 0;
     setupInnerGalleries();
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
+  document.addEventListener('astro:before-swap', () => {
+    showcaseCleanup?.();
+    showcaseCleanup = null;
+  });
   document.addEventListener('astro:page-load', init);
 </script>
 

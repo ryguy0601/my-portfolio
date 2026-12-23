@@ -91,8 +91,8 @@ const baseUrl = getBaseUrl();
           <!-- Action Buttons -->
           <div class="d-flex flex-wrap align-items-center gap-2 mb-4">
             <a href={`${baseUrl}projects`} class="btn btn-primary px-4 py-2 rounded-1 d-inline-flex align-items-center gap-2" style="font-size: 0.92rem;">
-              <span>Browse Projects ({totalProjectsCount || 9})</span>
-              <i class="bi bi-arrow-right"></i>
+              <span>Browse Projects ({totalProjectsCount})</span>
+              <i class="bi bi-arrow-right" aria-hidden="true"></i>
             </a>
             <a href={`${baseUrl}experience`} class="btn btn-outline-secondary px-3 py-2 rounded-1 text-light" style="font-size: 0.92rem;">
               Work Experience
@@ -135,6 +135,7 @@ const baseUrl = getBaseUrl();
               <pre 
                 class="mb-0 m-0 p-0 terminal-pre" 
                 id="terminal-container"
+                aria-hidden="true"
                 data-projects={safeProjectsJson}
                 style="background: transparent; font-family: inherit; white-space: pre-wrap; word-break: break-word; overflow-x: hidden;"
               ><span id="terminal-text"></span><span class="terminal-cursor">_</span></pre>
@@ -151,12 +152,22 @@ const baseUrl = getBaseUrl();
     <div class="ticker-wrapper d-flex align-items-center">
       <div class="px-3 py-1 border-end border-secondary font-monospace small text-muted flex-shrink-0 d-none d-sm-flex align-items-center gap-2" style="font-size: 0.75rem;">
         <span>FILTER BY TECH</span>
-        <span>&rarr;</span>
+        <span aria-hidden="true">&rarr;</span>
+        <button
+          type="button"
+          id="ticker-pause-btn"
+          class="btn btn-sm btn-outline-secondary py-0 px-2 font-monospace ms-1"
+          style="font-size: 0.68rem;"
+          aria-pressed="false"
+          aria-label="Pause scrolling skills ticker"
+        >
+          Pause
+        </button>
       </div>
 
       <div class="ticker-track-container overflow-hidden position-relative flex-grow-1">
-        <div class="ticker-track d-flex align-items-center gap-2 py-1">
-          {[...allSkills, ...allSkills].map((skill) => (
+        <div class="ticker-track d-flex align-items-center gap-2 py-1" id="skillsTickerTrack">
+          {allSkills.map((skill) => (
             <button 
               type="button" 
               class="ticker-item d-inline-flex align-items-center gap-2 px-3 py-1 rounded-1 bg-body border border-secondary flex-shrink-0 text-start text-decoration-none"
@@ -164,9 +175,25 @@ const baseUrl = getBaseUrl();
               title={`View projects built with ${skill.name}`}
             >
               {skill.iconUrl ? (
-                <img src={skill.iconUrl} alt={skill.name} class="ticker-icon" width="14" height="14" loading="lazy" />
+                <img src={skill.iconUrl} alt="" class="ticker-icon" width="14" height="14" loading="lazy" />
               ) : (
-                <i class="bi bi-terminal text-muted" style="font-size: 0.8rem;"></i>
+                <i class="bi bi-terminal text-muted" aria-hidden="true" style="font-size: 0.8rem;"></i>
+              )}
+              <span class="ticker-name font-monospace text-light" style="font-size: 0.8rem;">{skill.name}</span>
+            </button>
+          ))}
+          {allSkills.map((skill) => (
+            <button 
+              type="button" 
+              class="ticker-item d-inline-flex align-items-center gap-2 px-3 py-1 rounded-1 bg-body border border-secondary flex-shrink-0 text-start text-decoration-none"
+              data-skill-name={skill.name}
+              aria-hidden="true"
+              tabindex="-1"
+            >
+              {skill.iconUrl ? (
+                <img src={skill.iconUrl} alt="" class="ticker-icon" width="14" height="14" loading="lazy" />
+              ) : (
+                <i class="bi bi-terminal text-muted" aria-hidden="true" style="font-size: 0.8rem;"></i>
               )}
               <span class="ticker-name font-monospace text-light" style="font-size: 0.8rem;">{skill.name}</span>
             </button>
@@ -210,8 +237,8 @@ const baseUrl = getBaseUrl();
           )}
 
           <a href={`${baseUrl}projects`} class="font-monospace text-light text-decoration-none small d-inline-flex align-items-center gap-2 hover-underline">
-            <span>View all {totalProjectsCount || 9} projects</span>
-            <span>&rarr;</span>
+            <span>View all {totalProjectsCount} projects</span>
+            <span aria-hidden="true">&rarr;</span>
           </a>
         </div>
       </div>
@@ -219,8 +246,10 @@ const baseUrl = getBaseUrl();
       {featuredProjects && featuredProjects.length > 0 ? (
         <div
           id="featuredProjectsCarousel"
+          role="region"
+          aria-roledescription="carousel"
+          aria-label="Featured projects"
           class="carousel slide carousel-fade featured-showcase-carousel rounded-2 overflow-hidden border border-secondary shadow-lg"
-          data-bs-ride="carousel"
           data-bs-interval="6500"
         >
           <!-- Slide Indicators -->
@@ -314,7 +343,7 @@ const baseUrl = getBaseUrl();
                     <!-- Narrower Left-Hand Content Panel -->
                     <div class="featured-slide-content position-relative p-4 p-md-5">
                       <div class="d-inline-flex align-items-center gap-2 font-monospace small text-accent mb-2" style="font-size: 0.74rem;">
-                        <span>PROJECT 0{idx + 1} / 0{featuredProjects.length}</span>
+                        <span>PROJECT {String(idx + 1).padStart(2, '0')} / {String(featuredProjects.length).padStart(2, '0')}</span>
                         {images.length > 1 && (
                           <>
                             <span>&bull;</span>
@@ -489,7 +518,9 @@ const baseUrl = getBaseUrl();
     animation: tickerScroll 95s linear infinite;
   }
 
-  .ticker-track:hover {
+  .ticker-track:hover,
+  .ticker-track:focus-within,
+  .ticker-track.is-paused {
     animation-play-state: paused;
   }
 
@@ -501,7 +532,6 @@ const baseUrl = getBaseUrl();
   .ticker-item {
     transition: border-color 0.15s ease, background-color 0.15s ease;
     cursor: pointer;
-    outline: none;
     background-color: rgba(var(--body-bg-rgb), 0.7) !important;
 
     &:hover {
@@ -583,24 +613,35 @@ const baseUrl = getBaseUrl();
   }
 
   .photo-dot-btn {
-    width: 7px;
-    height: 7px;
+    position: relative;
+    min-width: 24px;
+    min-height: 24px;
     border-radius: 50%;
     border: none;
     padding: 0;
-    background-color: var(--color-text-muted-mid);
-    opacity: 0.5;
+    background-color: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     transition: all 0.15s ease;
 
-    &:hover {
-      opacity: 0.9;
+    &::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: rgba(161, 161, 170, 0.75);
+      transition: all 0.15s ease;
     }
 
-    &.active {
+    &:hover::after {
+      background-color: rgba(244, 244, 245, 0.95);
+    }
+
+    &.active::after {
       width: 16px;
       border-radius: 4px;
       background-color: var(--color-primary);
-      opacity: 1;
     }
   }
 
@@ -632,19 +673,33 @@ const baseUrl = getBaseUrl();
   }
 
   .featured-carousel-indicators [data-bs-target] {
-    width: 24px;
-    height: 3px;
-    border-radius: 2px;
-    background-color: var(--color-text-muted-mid);
-    opacity: 0.45;
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    background-color: transparent;
     border: none;
+    opacity: 1;
+    display: inline-flex;
+    align-items: center;
     transition: all 0.2s ease;
+
+    &::after {
+      content: "";
+      width: 100%;
+      height: 3px;
+      border-radius: 2px;
+      background-color: rgba(161, 161, 170, 0.75);
+      transition: all 0.2s ease;
+    }
   }
 
   .featured-carousel-indicators .active {
-    width: 36px;
-    background-color: var(--color-primary);
-    opacity: 1;
+    width: 38px;
+    background-color: transparent;
+
+    &::after {
+      background-color: var(--color-primary);
+    }
   }
 
   @media (max-width: 767.98px) {
@@ -781,19 +836,29 @@ const baseUrl = getBaseUrl();
       });
 
     function highlightCode(code: string) {
-      let safe = code
+      const safe = code
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;");
 
-      safe = safe.replace(/\b(export|const|true|false)\b/g, '<span class="tok-keyword">$1</span>');
-      safe = safe.replace(/(\b[a-zA-Z_$][a-zA-Z0-9_$]*)(?=\s*:\s*)/g, '<span class="tok-property">$1</span>');
-      safe = safe.replace(/('[^'\n]*('|$))/g, '<span class="tok-string">$1</span>');
-
-      return safe;
+      return safe.replace(
+        /('[^'\n]*(?:'|$))|\b(export|const|true|false)\b|(\b[a-zA-Z_$][a-zA-Z0-9_$]*)(?=\s*:\s*)/g,
+        (match, str, kw, prop) => {
+          if (str) return `<span class="tok-string">${str}</span>`;
+          if (kw) return `<span class="tok-keyword">${kw}</span>`;
+          if (prop) return `<span class="tok-property">${prop}</span>`;
+          return match;
+        }
+      );
     }
 
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     async function runTerminal() {
+      if (reducedMotion) {
+        const firstSnippet = (terminalVariations[0] || []).join('');
+        terminal!.innerHTML = highlightCode(firstSnippet);
+        return;
+      }
       let idx = 0;
       while (!signal.aborted && terminal!.isConnected) {
         const currentSteps = terminalVariations[idx % terminalVariations.length];
@@ -818,6 +883,31 @@ const baseUrl = getBaseUrl();
       }
     }
     runTerminal();
+
+    // Explicitly initialize Bootstrap carousel under ClientRouter & dispose on swap
+    const featuredCarouselEl = document.getElementById('featuredProjectsCarousel');
+    const bs = (window as any).bootstrap;
+    if (featuredCarouselEl && bs?.Carousel) {
+      const carouselInstance = bs.Carousel.getOrCreateInstance(featuredCarouselEl, {
+        interval: reducedMotion ? false : 6500,
+        ride: reducedMotion ? false : 'carousel',
+      });
+      if (reducedMotion) carouselInstance.pause();
+      signal.addEventListener('abort', () => {
+        try { carouselInstance.dispose(); } catch {}
+      }, { once: true });
+    }
+
+    // Ticker Pause/Play Toggle
+    const tickerPauseBtn = document.getElementById('ticker-pause-btn');
+    const tickerTrack = document.getElementById('skillsTickerTrack');
+    tickerPauseBtn?.addEventListener('click', () => {
+      if (!tickerTrack) return;
+      const paused = tickerTrack.classList.toggle('is-paused');
+      tickerPauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+      tickerPauseBtn.setAttribute('aria-label', paused ? 'Resume scrolling skills ticker' : 'Pause scrolling skills ticker');
+      tickerPauseBtn.textContent = paused ? 'Play' : 'Pause';
+    }, { signal });
 
     // Clickable Skill Ticker -> Navigate to /projects?skill=... via SPA ClientRouter
     const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
@@ -848,18 +938,23 @@ const baseUrl = getBaseUrl();
       const dots = slide.querySelectorAll<HTMLButtonElement>('[data-photo-index]');
       const counter = slide.querySelector<HTMLElement>('[data-photo-counter]');
       let currentIdx = 0;
+      let photoTimer: number | null = null;
 
       const setPhoto = (newIdx: number) => {
         currentIdx = (newIdx + images.length) % images.length;
         if (mainImg) {
+          if (photoTimer !== null) window.clearTimeout(photoTimer);
           mainImg.style.opacity = '0.35';
-          setTimeout(() => {
+          photoTimer = window.setTimeout(() => {
+            photoTimer = null;
             mainImg.src = images[currentIdx];
             mainImg.style.opacity = '1';
           }, 110);
         }
         dots.forEach((dot, idx) => {
-          dot.classList.toggle('active', idx === currentIdx);
+          const active = idx === currentIdx;
+          dot.classList.toggle('active', active);
+          dot.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
         if (counter) {
           counter.textContent = `${currentIdx + 1}/${images.length}`;

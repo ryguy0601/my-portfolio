@@ -2,7 +2,7 @@
 // src/pages/admin/login.astro
 import '../../styles/main.scss';
 
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { generateSecret, verify, generateURI } from 'otplib';
 import QRCode from 'qrcode';
 import {
@@ -16,6 +16,7 @@ import {
 } from '../../utils/auth';
 
 let errorMessage = '';
+let infoMessage = '';
 let qrCodeUrl = '';
 let setupSecret = '';
 
@@ -42,28 +43,28 @@ function getClientIdentifier(): string {
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return timingSafeEqual(bufA, bufB);
+  const hashA = createHash('sha256').update(a, 'utf8').digest();
+  const hashB = createHash('sha256').update(b, 'utf8').digest();
+  return timingSafeEqual(hashA, hashB);
 }
 
-// Enrolment mode: keep the candidate secret server-side (httpOnly cookie) so the
-// QR code and the secret shown on screen stay identical across re-renders.
-// It is never read back from the submitted form.
-if (showQrSetup) {
-  setupSecret = getPendingMfaSecret(Astro.cookies);
-  if (!setupSecret) {
-    setupSecret = generateSecret();
-    setPendingMfaSecret(Astro.cookies, setupSecret);
-  }
-
+async function buildQrData(secret: string): Promise<string> {
   const otpauth = generateURI({
     issuer: 'RyanPortfolio',
     label: 'ryan@portfolio',
-    secret: setupSecret,
+    secret,
   });
-  qrCodeUrl = await QRCode.toDataURL(otpauth);
+  return QRCode.toDataURL(otpauth);
+}
+
+// Only display the MFA QR code/secret if a signed pending enrolment cookie already
+// exists (issued after verifying MASTER_PASSWORD on POST).
+if (showQrSetup) {
+  const existingPending = getPendingMfaSecret(Astro.cookies);
+  if (existingPending) {
+    setupSecret = existingPending;
+    qrCodeUrl = await buildQrData(setupSecret);
+  }
 }
 
 if (Astro.request.method === 'POST') {
@@ -71,41 +72,53 @@ if (Astro.request.method === 'POST') {
   const throttle = getLoginThrottle(identifier);
 
   const formData = await Astro.request.formData();
-  const password = formData.get('password')?.toString();
-  const token = formData.get('token')?.toString();
-
-  // The MFA secret is resolved server-side only. In enrolment mode it comes
-  // from the httpOnly cookie issued when the page was rendered.
-  const activeSecret = showQrSetup
-    ? getPendingMfaSecret(Astro.cookies)
-    : mfaEnvSetting;
+  const password = formData.get('password')?.toString() ?? '';
+  const token = (formData.get('token')?.toString() ?? '').trim();
 
   if (throttle.blocked) {
     errorMessage = `Too many attempts. Try again in ${Math.ceil(throttle.retryAfterSeconds / 60)} minute(s).`;
   } else if (!MASTER_PASSWORD) {
     errorMessage = 'Configuration error: ADMIN_PASSWORD is not set in your .env file.';
-  } else if (!constantTimeEqual(password, MASTER_PASSWORD)) {
+  } else if (!password || !constantTimeEqual(password, MASTER_PASSWORD)) {
     recordLoginFailure(identifier);
-    errorMessage = 'Incorrect password.';
-  } else if (!token) {
-    recordLoginFailure(identifier);
-    errorMessage = 'Please enter your 6-digit authenticator code.';
-  } else if (!activeSecret) {
-    errorMessage = 'Configuration error: ADMIN_MFA_SECRET is not set in your .env file.';
+    errorMessage = 'Invalid password or authenticator code.';
+  } else if (showQrSetup && !setupSecret) {
+    // Password verified for first-time MFA setup: generate & sign a fresh secret now.
+    setupSecret = generateSecret();
+    setPendingMfaSecret(Astro.cookies, setupSecret);
+    qrCodeUrl = await buildQrData(setupSecret);
+    infoMessage = 'Password verified. Scan the QR code below, then enter your 6-digit code to finish setup.';
   } else {
-    const result = await verify({ token, secret: activeSecret });
+    const activeSecret = showQrSetup ? setupSecret : mfaEnvSetting;
 
-    if (result.valid) {
-      setAdminSession(Astro.cookies);
-      clearPendingMfaSecret(Astro.cookies);
-      clearLoginFailures(identifier);
-      return Astro.redirect('/admin');
+    if (!activeSecret) {
+      errorMessage = 'Configuration error: ADMIN_MFA_SECRET is not set in your .env file.';
+    } else if (!token) {
+      recordLoginFailure(identifier);
+      errorMessage = 'Invalid password or authenticator code.';
+    } else {
+      let isValid = false;
+      try {
+        const result = await verify({ token, secret: activeSecret });
+        isValid = Boolean(result?.valid);
+      } catch {
+        isValid = false;
+      }
+
+      if (isValid) {
+        setAdminSession(Astro.cookies);
+        clearPendingMfaSecret(Astro.cookies);
+        clearLoginFailures(identifier);
+        return Astro.redirect('/admin');
+      }
+
+      recordLoginFailure(identifier);
+      errorMessage = 'Invalid password or authenticator code.';
     }
-
-    recordLoginFailure(identifier);
-    errorMessage = 'Invalid authenticator code. Check your app and try again.';
   }
 }
+
+const requireTokenInput = !showQrSetup || Boolean(qrCodeUrl);
 ---
 
 <html lang="en">
@@ -116,11 +129,12 @@ if (Astro.request.method === 'POST') {
     <title>Admin Authentication &bull; Ryan Cuccurullo</title>
   </head>
   <body class="bg-body text-light d-flex align-items-center justify-content-center vh-100">
-    <div class="card p-4 shadow-lg border border-secondary" style="width: var(--admin-login-width); max-width: calc(100vw - 2rem); background-color: var(--card-bg);">
-      <h3 class="mb-3 text-gradient fw-bold text-center">Restricted Access</h3>
+    <main class="card p-4 shadow-lg border border-secondary" style="width: var(--admin-login-width); max-width: calc(100vw - 2rem); background-color: var(--card-bg);">
+      <h1 class="h3 mb-3 text-gradient fw-bold text-center">Restricted Access</h1>
       <p class="text-muted small text-center mb-4">Personal portfolio administration gatekeeper.</p>
 
-      {errorMessage && <div class="alert alert-danger py-2 small">{errorMessage}</div>}
+      {errorMessage && <div class="alert alert-danger py-2 small" role="alert">{errorMessage}</div>}
+      {infoMessage && <div class="alert alert-info py-2 small" role="status">{infoMessage}</div>}
 
       <form method="POST" autocomplete="off">
         <div class="mb-3">
@@ -135,37 +149,40 @@ if (Astro.request.method === 'POST') {
           />
         </div>
 
-        {showQrSetup ? (
+        {showQrSetup && qrCodeUrl ? (
           <div class="mb-3 text-center">
             <p class="small text-accent mb-2">First-Time Setup: Scan this QR code with Google Authenticator or Authy:</p>
             <img src={qrCodeUrl} alt="MFA QR Code" class="img-fluid mb-3 bg-white p-2 rounded" />
             <p class="small text-muted mb-2">Then save this secret in your <code>.env</code> file and restart the server:</p>
             <code class="text-accent small d-block mb-2 user-select-all">ADMIN_MFA_SECRET="{setupSecret}"</code>
             <p class="small text-warning mb-0">
-              This secret is held in a short-lived cookie. If you do not save it, you will need to start setup again.
+              This secret is held in a short-lived signed cookie. If you do not save it, you will need to start setup again.
             </p>
           </div>
         ) : null}
 
-        <div class="mb-4">
-          <label class="form-label small text-muted" for="admin-token">6-Digit Authenticator Code</label>
-          <input
-            id="admin-token"
-            type="text"
-            name="token"
-            class="form-control bg-dark text-light border-secondary text-center fs-3 tracking-widest font-monospace muted-placeholder"
-            style="color: var(--color-text-muted-mid)"
-            maxlength="6"
-            inputmode="numeric"
-            pattern="[0-9]*"
-            placeholder="000000"
-            autocomplete="one-time-code"
-            required
-          />
-        </div>
+        {requireTokenInput ? (
+          <div class="mb-4">
+            <label class="form-label small text-muted" for="admin-token">6-Digit Authenticator Code</label>
+            <input
+              id="admin-token"
+              type="text"
+              name="token"
+              class="form-control bg-dark text-light border-secondary text-center fs-3 tracking-widest font-monospace muted-placeholder"
+              maxlength="6"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              placeholder="000000"
+              autocomplete="one-time-code"
+              required
+            />
+          </div>
+        ) : null}
 
-        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">Authorize Access</button>
+        <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+          {showQrSetup && !qrCodeUrl ? 'Verify Password to Start MFA Setup' : 'Authorize Access'}
+        </button>
       </form>
-    </div>
+    </main>
   </body>
 </html>

@@ -4,6 +4,9 @@ import { clearAdminSession } from '../../utils/auth';
 
 if (Astro.request.method === 'POST') {
   clearAdminSession(Astro.cookies);
+  const response = Astro.redirect('/admin/login');
+  response.headers.set('Clear-Site-Data', '"cookies", "storage"');
+  return response;
 }
 return Astro.redirect('/admin/login');
 ---

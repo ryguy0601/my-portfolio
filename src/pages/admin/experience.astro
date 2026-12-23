@@ -23,7 +23,9 @@ if (Astro.request.method === 'POST') {
       const start_date = formData.get('start_date')?.toString();
       const end_date = formData.get('end_date')?.toString();
       const description = formData.get('description')?.toString();
-      const order_index = parseInt(formData.get('order_index')?.toString() || '0', 10);
+      const rawVal = formData.get('order_index')?.toString() || '0';
+      const parsedOrder = parseInt(rawVal, 10);
+      const order_index = Number.isFinite(parsedOrder) ? parsedOrder : 0;
 
       if (!company || !role || !start_date || !description) {
         errorMessage = 'Company, Role, Start Date, and Description are required.';
@@ -223,15 +225,17 @@ let editExperience = editExpId ? experiences?.find(e => String(e.id) === String(
 <script>
   import { SmartEditorService } from '../../services/smartEditorService';
 
-  document.addEventListener('DOMContentLoaded', () => {
+  function initAdminExperiencePage() {
     const descTextarea = document.querySelector<HTMLTextAreaElement>('textarea[name="description"]');
-    if (descTextarea) {
-      SmartEditorService.attach(descTextarea, {
-        enableAutoList: true,
-        enableSmartTab: true,
-        enablePairs: false,
-        enableShortcuts: false,
-      });
-    }
-  });
+    if (!descTextarea || descTextarea.dataset.smartInit === '1') return;
+    descTextarea.dataset.smartInit = '1';
+    SmartEditorService.attach(descTextarea, {
+      enableAutoList: true,
+      enableSmartTab: true,
+      enablePairs: false,
+      enableShortcuts: false,
+    });
+  }
+
+  document.addEventListener('astro:page-load', initAdminExperiencePage);
 </script>

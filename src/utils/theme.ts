@@ -21,7 +21,7 @@ export const DEFAULT_THEME: Record<string, string> = {
   '--nav-hover-color': '#10b981',
   '--nav-active-color': '#10b981',
   '--nav-border-color': '#27272a',
-  '--button-primary-hover-bg': '#059669',
+  '--button-primary-hover-bg': '#047857',
   '--button-primary-hover-color': '#ffffff',
   '--button-secondary-hover-bg': '#27272a',
   '--button-secondary-hover-color': '#f4f4f5',
@@ -51,9 +51,9 @@ export const DEFAULT_THEME: Record<string, string> = {
   '--color-badge-amber': '#f59e0b',
   '--color-github-glow': '#f4f4f5',
   '--color-text-muted-light': '#a1a1aa',
-  '--color-text-muted-mid': '#71717a',
-  '--color-text-muted-dark': '#52525b',
-  '--color-icon-muted': '#71717a',
+  '--color-text-muted-mid': '#9ca3af',
+  '--color-text-muted-dark': '#8b8b96',
+  '--color-icon-muted': '#9ca3af',
   '--gradient-primary': '#10b981',
   '--gradient-accent': '#10b981',
   '--gradient-text': 'linear-gradient(180deg, #ffffff 0%, #d4d4d8 100%)',
@@ -184,8 +184,9 @@ export function sanitizeTheme(input: Record<string, unknown> | null | undefined)
     const isSafeColor = !COLOR_KEYS.has(key) || /^#[0-9a-f]{3,8}$/i.test(normalized);
     const isSafeCssValue = normalized.length > 0
       && normalized.length <= 300
-      && !/[;<>{}]/.test(normalized)
-      && !/(?:url|expression|@import)\s*\(/i.test(normalized);
+      && !/[;<>{}\\]/.test(normalized)
+      && !/\/\*|\*\//.test(normalized)
+      && !/(?:url|expression|@import|image-set|cross-fade|src)\s*\(/i.test(normalized);
     if (isSafeCssValue && isSafeColor) {
       sanitized[key] = normalized;
     }

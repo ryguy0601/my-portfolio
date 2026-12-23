@@ -36,7 +36,6 @@ const techList: TechInfo[] = parseTechStack(techStack);
             class="tech-box position-relative d-flex align-items-center justify-content-center rounded-3"
             data-tech-tooltip={tech.name}
             style={`width: ${boxSize}px; height: ${boxSize}px;`}
-            tabindex="0"
           >
             <img
               src={tech.iconUrl}
@@ -80,14 +79,12 @@ const techList: TechInfo[] = parseTechStack(techStack);
                 background-color var(--transition-interactive);
   }
 
-  .tech-box:hover,
-  .tech-box:focus-visible {
+  .tech-box:hover {
     z-index: 50;
     border-color: var(--color-secondary);
     background: rgba(var(--color-secondary-rgb), 0.12);
     transform: translateY(-3px) scale(1.05);
     box-shadow: 0 0 16px rgba(var(--color-secondary-rgb), 0.35);
-    outline: none;
   }
 
   /* Upgraded Floating Monospace Capsule Tooltip */

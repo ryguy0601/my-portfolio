@@ -489,21 +489,25 @@ export class SmartEditorService {
         const key = e.key.toLowerCase();
         if (key === 'b') {
           e.preventDefault();
+          e.stopPropagation();
           this.insertFormatting(textarea, '**', '**', 'bold text', onUpdate);
           return;
         }
         if (key === 'i') {
           e.preventDefault();
+          e.stopPropagation();
           this.insertFormatting(textarea, '*', '*', 'italic text', onUpdate);
           return;
         }
         if (key === 'k') {
           e.preventDefault();
+          e.stopPropagation();
           this.insertFormatting(textarea, '[', '](https://)', 'Link text', onUpdate);
           return;
         }
         if (key === 'e') {
           e.preventDefault();
+          e.stopPropagation();
           this.insertFormatting(textarea, '`', '`', 'code', onUpdate);
           return;
         }
@@ -514,9 +518,10 @@ export class SmartEditorService {
         if (this.handleEnter(textarea, e, onUpdate)) return;
       }
 
-      // 3. Smart Tab
-      if (e.key === 'Tab' && enableSmartTab) {
-        if (this.handleTab(textarea, e, e.shiftKey, indentSize, onUpdate)) return;
+      // 3. Block Indent / Dedent via Ctrl/Cmd + ] or [ (leaves Tab free for keyboard navigation — WCAG 2.1.2)
+      if ((e.ctrlKey || e.metaKey) && enableSmartTab && (e.key === ']' || e.key === '[')) {
+        e.stopPropagation();
+        if (this.handleTab(textarea, e, e.key === '[', indentSize, onUpdate)) return;
       }
 
       // 4. Smart Backspace
@@ -526,6 +531,9 @@ export class SmartEditorService {
 
       // 5. Smart Character / Auto-closing & Wrapping
       if ((enablePairs || enableSelectionWrap) && e.key.length === 1) {
+        const hasSelection = textarea.selectionStart !== textarea.selectionEnd;
+        if (hasSelection && !enableSelectionWrap) return;
+        if (!hasSelection && !enablePairs) return;
         if (this.handleCharInput(textarea, e, onUpdate)) return;
       }
     };

@@ -245,6 +245,11 @@ export class PortfolioDataService {
   static invalidateExperiences(): void {
     this.cache.delete('experiences');
     this.inFlight.delete('experiences');
+    this.cache.delete('project_links');
+    this.inFlight.delete('project_links');
+    this.cache.delete('projects');
+    this.inFlight.delete('projects');
+    GitHubProjectsService.invalidateProjectsCache();
   }
 
   static invalidateProjects(): void {

@@ -262,18 +262,34 @@ function formatRepoTitle(repoName: string): string {
  * or `public/project-screenshots/<repoName>` as fallback.
  * Images are served via the dynamic route `/api/project-demo/<repoName>/<filename>`.
  */
+const SAFE_GH_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
+
+function parseValidatedFullName(fullName: string): { owner: string; repo: string; normalized: string } | null {
+  const parts = fullName.trim().split('/');
+  if (parts.length !== 2) return null;
+  const [owner, repo] = parts;
+  if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') return null;
+  if (!SAFE_GH_SEGMENT_RE.test(owner) || !SAFE_GH_SEGMENT_RE.test(repo)) return null;
+  return { owner, repo, normalized: `${owner}/${repo}` };
+}
+
 function findLocalDemoPics(repoName: string): string[] {
+  if (!repoName || repoName === '.' || repoName === '..' || !SAFE_GH_SEGMENT_RE.test(repoName)) {
+    return [];
+  }
   try {
     const cwd = process.cwd();
     const candidates: Array<{ dir: string; urlPrefix: string }> = [
       // Check sibling repo folder: /home/ryguy/Work/<repoName>/demoPics
-      { dir: path.resolve(cwd, '..', repoName, 'demoPics'), urlPrefix: `/api/project-demo/${repoName}` },
+      ...(import.meta.env?.PROD
+        ? []
+        : [{ dir: path.resolve(cwd, '..', repoName, 'demoPics'), urlPrefix: `/api/project-demo/${encodeURIComponent(repoName)}` }]),
       // Check this project's own demoPics ONLY if repoName is 'my-portfolio'
       ...(repoName.toLowerCase() === 'my-portfolio'
-        ? [{ dir: path.resolve(cwd, 'demoPics'), urlPrefix: `/api/project-demo/${repoName}` }]
+        ? [{ dir: path.resolve(cwd, 'demoPics'), urlPrefix: `/api/project-demo/${encodeURIComponent(repoName)}` }]
         : []),
       // Legacy screenshots fallback
-      { dir: path.join(cwd, 'public', 'project-screenshots', repoName), urlPrefix: `/project-screenshots/${repoName}` },
+      { dir: path.join(cwd, 'public', 'project-screenshots', repoName), urlPrefix: `/project-screenshots/${encodeURIComponent(repoName)}` },
     ];
 
     for (const { dir, urlPrefix } of candidates) {
@@ -302,9 +318,12 @@ async function fetchRemoteRepoDemoPicsFresh(
   defaultBranch: string,
   cacheKey: string
 ): Promise<string[]> {
+  const parsed = parseValidatedFullName(fullName);
+  if (!parsed) return [];
+  const encodedPath = `${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
   try {
     const res = await fetch(
-      `https://api.github.com/repos/${fullName}/contents/demoPics?ref=${encodeURIComponent(defaultBranch)}`,
+      `https://api.github.com/repos/${encodedPath}/contents/demoPics?ref=${encodeURIComponent(defaultBranch)}`,
       {
         headers: getGitHubHeaders(),
         signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
@@ -313,8 +332,12 @@ async function fetchRemoteRepoDemoPicsFresh(
 
     const now = Date.now();
     if (!res.ok) {
-      demoPicsCache.set(cacheKey, { images: [], fetchedAt: now });
-      return [];
+      // Only cache negative results for 404; preserve stale cache on rate-limit/5xx
+      if (res.status === 404) {
+        demoPicsCache.set(cacheKey, { images: [], fetchedAt: now });
+        return [];
+      }
+      return demoPicsCache.get(cacheKey)?.images || [];
     }
 
     const items = await res.json();
@@ -329,7 +352,7 @@ async function fetchRemoteRepoDemoPicsFresh(
       .map(
         (item: any) =>
           item.download_url ||
-          `https://raw.githubusercontent.com/${fullName}/refs/heads/${defaultBranch}/demoPics/${encodeURIComponent(item.name)}`
+          `https://raw.githubusercontent.com/${encodedPath}/refs/heads/${encodeURIComponent(defaultBranch)}/demoPics/${encodeURIComponent(item.name)}`
       );
 
     demoPicsCache.set(cacheKey, { images, fetchedAt: now });
@@ -429,9 +452,8 @@ export class GitHubProjectsService {
         if (githubConfigCache) {
           return { ...githubConfigCache.config };
         }
-        const fallback = { ...DEFAULT_GITHUB_CONFIG };
-        githubConfigCache = { config: fallback, fetchedAt: Date.now() };
-        return fallback;
+        // Do not poison the cache with DEFAULT_GITHUB_CONFIG on transient DB failures.
+        return { ...DEFAULT_GITHUB_CONFIG };
       } finally {
         inFlightConfig = null;
       }
@@ -499,6 +521,7 @@ export class GitHubProjectsService {
 
       if (error) throw error;
       githubConfigCache = { config: merged, fetchedAt: Date.now() };
+      this.invalidateProjectsCache();
       return { success: true, config: merged };
     } catch (error) {
       console.error('Failed to save github_config:', error);
@@ -584,7 +607,7 @@ export class GitHubProjectsService {
     ) {
       const age = now - repoCache.fetchedAt;
       if (age < CACHE_TTL_MS) {
-        return repoCache.repos;
+        return repoCache.repos.map((r) => ({ ...r }));
       }
       if (age < STALE_TTL_MS) {
         if (!inFlightRepos.has(userKey)) {
@@ -592,7 +615,7 @@ export class GitHubProjectsService {
           inFlightRepos.set(userKey, bgPromise);
           bgPromise.catch(() => {});
         }
-        return repoCache.repos;
+        return repoCache.repos.map((r) => ({ ...r }));
       }
     }
 
@@ -633,8 +656,11 @@ export class GitHubProjectsService {
   }
 
   private static async fetchSingleRepoFresh(fullName: string, cacheKey: string): Promise<GitHubRepoSummary | null> {
+    const parsed = parseValidatedFullName(fullName);
+    if (!parsed) return null;
+    const encodedPath = `${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
     try {
-      const response = await fetch(`https://api.github.com/repos/${fullName}`, {
+      const response = await fetch(`https://api.github.com/repos/${encodedPath}`, {
         headers: getGitHubHeaders(),
         signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
       });
@@ -697,6 +723,10 @@ export class GitHubProjectsService {
       fullName = `ryguy0601/${raw}`;
     }
 
+    const validated = parseValidatedFullName(fullName);
+    if (!validated) return null;
+    fullName = validated.normalized;
+
     const cacheKey = fullName.toLowerCase();
     const now = Date.now();
     const cached = singleRepoCache.get(cacheKey);
@@ -724,16 +754,35 @@ export class GitHubProjectsService {
   }
 
   private static async fetchRepoLanguagesFresh(cleanRepo: string, cacheKey: string): Promise<string[]> {
+    const parsed = parseValidatedFullName(cleanRepo);
+    if (!parsed) return [];
+    const encodedPath = `${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`;
     try {
-      const response = await fetch(`https://api.github.com/repos/${cleanRepo}/languages`, {
+      // Ensure private repos never have language lists fetched via authenticated token.
+      const metaRes = await fetch(`https://api.github.com/repos/${encodedPath}`, {
+        headers: getGitHubHeaders(),
+        signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
+      });
+      if (metaRes.ok) {
+        const meta = await metaRes.json();
+        if (meta?.private) {
+          repoLanguagesCache.set(cacheKey, { languages: [], fetchedAt: Date.now() });
+          return [];
+        }
+      }
+
+      const response = await fetch(`https://api.github.com/repos/${encodedPath}/languages`, {
         headers: getGitHubHeaders(),
         signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
       });
 
       const now = Date.now();
       if (!response.ok) {
-        repoLanguagesCache.set(cacheKey, { languages: [], fetchedAt: now });
-        return [];
+        if (response.status === 404) {
+          repoLanguagesCache.set(cacheKey, { languages: [], fetchedAt: now });
+          return [];
+        }
+        return repoLanguagesCache.get(cacheKey)?.languages || [];
       }
 
       const data = await response.json();
@@ -980,7 +1029,7 @@ export class GitHubProjectsService {
       return result;
     }
 
-    const rawRepos = await this.fetchPublicRepos(config.username);
+    const rawRepos = [...(await this.fetchPublicRepos(config.username))];
 
     // Fetch and merge any manually linked custom/collaborated GitHub repos (e.g. 'https://github.com/JderenthalCS/Corpo')
     const customRepoEntries = Array.isArray(config.customRepos) ? config.customRepos : [];
@@ -1104,7 +1153,7 @@ export class GitHubProjectsService {
             summary: hasDbSummary ? linkedDb.summary : baseGhProject.summary,
             bullets: baseGhProject.bullets || (linkedDb.summary ? [linkedDb.summary] : []),
             featured: featuredSet.has(r.name.toLowerCase()) || Boolean(linkedDb.featured),
-            image_url: dbHasImages ? dbImageUrl : baseGhProject.image_url,
+            image_url: dbHasImages ? (dbImageUrl || resolvedImageFilenames[0] || '') : baseGhProject.image_url,
             image_filenames: resolvedImageFilenames,
             github_url: linkedDb.github_url || r.html_url,
             live_url: linkedDb.live_url || baseGhProject.live_url,

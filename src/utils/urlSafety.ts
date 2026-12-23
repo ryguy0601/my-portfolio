@@ -12,15 +12,58 @@ const BLOCKED_HOSTNAMES = new Set([
 
 const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
 
+function expandIpv6Hextets(raw: string): number[] | null {
+  let addr = raw.toLowerCase().split('%')[0];
+  let trailingIpv4: string | null = null;
+
+  const lastColon = addr.lastIndexOf(':');
+  if (lastColon !== -1 && addr.slice(lastColon + 1).includes('.')) {
+    trailingIpv4 = addr.slice(lastColon + 1);
+    addr = addr.slice(0, lastColon);
+    if (addr.endsWith(':')) addr += ':';
+  }
+
+  let parts: string[];
+  if (addr.includes('::')) {
+    const halves = addr.split('::');
+    if (halves.length !== 2) return null;
+    const left = halves[0] ? halves[0].split(':') : [];
+    const right = halves[1] ? halves[1].split(':') : [];
+    const targetLen = trailingIpv4 ? 6 : 8;
+    const fillCount = targetLen - (left.length + right.length);
+    if (fillCount < 0) return null;
+    parts = [...left, ...new Array<string>(fillCount).fill('0'), ...right];
+  } else {
+    parts = addr.split(':');
+  }
+
+  const hextets: number[] = [];
+  for (const part of parts) {
+    if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
+    hextets.push(parseInt(part, 16));
+  }
+
+  if (trailingIpv4) {
+    const octets = trailingIpv4.split('.').map((p) => Number(p));
+    if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
+      return null;
+    }
+    hextets.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+  }
+
+  return hextets.length === 8 ? hextets : null;
+}
+
 /**
  * Returns true when an IP address literal points at a loopback, private,
  * link-local, carrier-grade NAT, multicast or otherwise non-public network.
  */
 export function isPrivateIp(address: string): boolean {
-  const version = isIP(address);
+  const cleaned = address.trim().replace(/^\[|\]$/g, '');
+  const version = isIP(cleaned);
 
   if (version === 4) {
-    const parts = address.split('.').map((part) => Number(part));
+    const parts = cleaned.split('.').map((part) => Number(part));
     if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
       return true;
     }
@@ -40,17 +83,39 @@ export function isPrivateIp(address: string): boolean {
   }
 
   if (version === 6) {
-    const normalized = address.toLowerCase().split('%')[0];
+    const h = expandIpv6Hextets(cleaned);
+    if (!h) return true;
 
-    if (normalized === '::' || normalized === '::1') return true;
-
-    // IPv4-mapped IPv6 (::ffff:127.0.0.1)
-    const mapped = normalized.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIp(mapped[1]);
-
-    if (/^f[cd][0-9a-f]{2}:/.test(normalized)) return true; // unique local fc00::/7
-    if (/^fe[89ab][0-9a-f]:/.test(normalized)) return true; // link-local fe80::/10
-    if (normalized.startsWith('ff')) return true; // multicast
+    const allZeroPrefix6 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;
+    // Unspecified (::) and loopback (::1)
+    if (allZeroPrefix6 && h[5] === 0 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
+    // IPv4-mapped IPv6 (::ffff:0:0/96) — check embedded IPv4
+    if (allZeroPrefix6 && h[5] === 0xffff) {
+      const ipv4 = `${(h[6] >> 8) & 255}.${h[6] & 255}.${(h[7] >> 8) & 255}.${h[7] & 255}`;
+      return isPrivateIp(ipv4);
+    }
+    // IPv4-translated (::ffff:0:0:0/96)
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) return true;
+    // NAT64 well-known prefix (64:ff9b::/96)
+    if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) return true;
+    // Discard-only (100::/64)
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
+    // Teredo (2001::/32)
+    if (h[0] === 0x2001 && h[1] === 0x0000) return true;
+    // Benchmarking (2001:2::/48)
+    if (h[0] === 0x2001 && h[1] === 0x0002 && h[2] === 0x0000) return true;
+    // Documentation (2001:db8::/32)
+    if (h[0] === 0x2001 && h[1] === 0x0db8) return true;
+    // 6to4 (2002::/16)
+    if (h[0] === 0x2002) return true;
+    // Unique local (fc00::/7)
+    if ((h[0] & 0xfe00) === 0xfc00) return true;
+    // Link-local (fe80::/10)
+    if ((h[0] & 0xffc0) === 0xfe80) return true;
+    // Deprecated site-local (fec0::/10)
+    if ((h[0] & 0xffc0) === 0xfec0) return true;
+    // Multicast (ff00::/8)
+    if ((h[0] & 0xff00) === 0xff00) return true;
     return false;
   }
 
@@ -77,7 +142,7 @@ export async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
     throw new Error('URLs with embedded credentials are not allowed.');
   }
 
-  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
 
   if (!hostname) throw new Error('The URL is missing a hostname.');
   if (BLOCKED_HOSTNAMES.has(hostname)) throw new Error('That host is not allowed.');

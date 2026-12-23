@@ -58,8 +58,8 @@ const groupedSkills = groupSkillsByCategory(skills || []);
               <span id="save-btn-text">Save to DB</span>
             </button>
 
-            <button type="button" id="reset-defaults-btn" class="btn btn-outline-secondary btn-sm px-2 text-light" title="Reset fields to defaults">
-              <i class="bi bi-arrow-counterclockwise"></i>
+            <button type="button" id="reset-defaults-btn" class="btn btn-outline-secondary btn-sm px-2 text-light" title="Reset fields to defaults" aria-label="Reset fields to defaults">
+              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
             </button>
 
             <button type="button" id="download-docx-btn" class="btn btn-primary btn-sm px-3 shadow-sm d-flex align-items-center gap-1">
@@ -95,6 +95,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
           </div>
 
           <div class="mb-2">
+            <label for="ai-api-key" class="visually-hidden">Gemini API Key (optional if GEMINI_API_KEY in .env)</label>
             <input type="password" id="ai-api-key" class="form-control form-control-sm bg-dark text-light border-secondary" placeholder="Gemini API Key (optional if GEMINI_API_KEY in .env)" />
           </div>
 
@@ -593,8 +594,16 @@ const groupedSkills = groupSkillsByCategory(skills || []);
   import { downloadResumeDirectPdf, downloadCoverLetterDirectPdf } from '../../utils/resumePdfGenerator';
   import { escapeHtml } from '../../utils/text';
 
-  const builderRoot = document.getElementById('resume-builder-root');
-  if (builderRoot) {
+  let resumeBuilderCleanup: (() => void) | null = null;
+
+  function initAdminResumeBuilder() {
+    resumeBuilderCleanup?.();
+    resumeBuilderCleanup = null;
+
+    const builderRoot = document.getElementById('resume-builder-root');
+    if (!builderRoot || builderRoot.dataset.init === '1') return;
+    builderRoot.dataset.init = '1';
+
     const rawProjects = JSON.parse(builderRoot.getAttribute('data-projects') || '[]');
     const rawExperiences = JSON.parse(builderRoot.getAttribute('data-experiences') || '[]');
     const rawSkills = JSON.parse(builderRoot.getAttribute('data-skills') || '[]');
@@ -774,15 +783,13 @@ const groupedSkills = groupSkillsByCategory(skills || []);
       summaryInput.value = config.summary || '';
       educationInput.value = config.education || '';
 
-      if (config.compactMode) {
-        compactToggle.checked = true;
-      }
+      compactToggle.checked = Boolean(config.compactMode);
 
       setSelectedStyle(config.style || 'modern');
 
       const hasCachedProjects = Array.isArray(config.selectedProjects) && config.selectedProjects.length > 0;
       let matchedAnyProject = false;
-      document.querySelectorAll<HTMLInputElement>('.resume-project-cb').forEach((cb, idx) => {
+      document.querySelectorAll<HTMLInputElement>('.resume-project-cb').forEach((cb) => {
         const proj = rawProjects.find((p: any) => matchesProjectId(p, cb.value));
         const isMatched = hasCachedProjects && config.selectedProjects.some((targetId: any) => {
           return String(cb.value).trim().toLowerCase() === String(targetId).trim().toLowerCase() ||
@@ -809,9 +816,10 @@ const groupedSkills = groupSkillsByCategory(skills || []);
         cb.checked = hasCachedSkills ? config.selectedSkills.map(String).includes(String(cb.value)) : true;
       });
 
-      if (Array.isArray(config.tailoredProjects) && config.tailoredProjects.length > 0) {
-        customTailoredProjects = config.tailoredProjects;
-      }
+      customTailoredProjects =
+        Array.isArray(config.tailoredProjects) && config.tailoredProjects.length > 0
+          ? config.tailoredProjects
+          : null;
 
       syncCategoryCheckboxes();
       setTimeout(fitPaperToViewport, 50);
@@ -959,27 +967,37 @@ const groupedSkills = groupSkillsByCategory(skills || []);
       if (prevEdu) prevEdu.innerHTML = formatBoldText(educationInput.value).replace(/\n/g, '<br/>');
 
       const contactElements: string[] = [];
-      if (locationInput.value.trim()) contactElements.push(locationInput.value.trim());
-      if (phoneInput.value.trim()) contactElements.push(phoneInput.value.trim());
-      if (emailInput.value.trim()) contactElements.push(emailInput.value.trim());
+      if (locationInput.value.trim()) contactElements.push(escapeHtml(locationInput.value.trim()));
+      if (phoneInput.value.trim()) contactElements.push(escapeHtml(phoneInput.value.trim()));
+      if (emailInput.value.trim()) contactElements.push(escapeHtml(emailInput.value.trim()));
 
       if (prevContactLine1) {
         prevContactLine1.innerHTML = contactElements.join(' &bull; ');
         prevContactLine1.style.display = contactElements.length > 0 ? 'block' : 'none';
       }
 
+      const safeHref = (raw: string): string => {
+        const candidate = ensureHttp(raw).trim();
+        try {
+          const parsed = new URL(candidate);
+          return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+        } catch {
+          return '';
+        }
+      };
+
       const linkElements: string[] = [];
       if (githubInput.value.trim()) {
-        const href = ensureHttp(githubInput.value);
-        linkElements.push(`<a href="${href}" target="_blank" class="text-dark text-decoration-underline">GitHub</a>`);
+        const href = safeHref(githubInput.value);
+        if (href) linkElements.push(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="text-dark text-decoration-underline">GitHub</a>`);
       }
       if (linkedinInput.value.trim()) {
-        const href = ensureHttp(linkedinInput.value);
-        linkElements.push(`<a href="${href}" target="_blank" class="text-dark text-decoration-underline">LinkedIn</a>`);
+        const href = safeHref(linkedinInput.value);
+        if (href) linkElements.push(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="text-dark text-decoration-underline">LinkedIn</a>`);
       }
       if (portfolioInput.value.trim()) {
-        const href = ensureHttp(portfolioInput.value);
-        linkElements.push(`<a href="${href}" target="_blank" class="text-dark text-decoration-underline">Portfolio</a>`);
+        const href = safeHref(portfolioInput.value);
+        if (href) linkElements.push(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="text-dark text-decoration-underline">Portfolio</a>`);
       }
 
       if (prevContactLine2) {
@@ -1014,7 +1032,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
 
           prevSkills.innerHTML = Object.entries(grouped).map(([cat, list]) => `
             <div class="mb-1">
-              <strong>${cat}:</strong> ${list.join(', ')}
+              <strong>${escapeHtml(cat)}:</strong> ${list.map((name) => escapeHtml(name)).join(', ')}
             </div>
           `).join('');
         }
@@ -1028,8 +1046,8 @@ const groupedSkills = groupSkillsByCategory(skills || []);
           div.className = 'mb-1';
           div.innerHTML = `
             <div class="d-flex justify-content-between fw-bold small text-dark mb-0">
-              <span>${exp.company} — <span class="fw-normal">${exp.role}</span></span>
-              <span class="font-monospace resume-date-text">${exp.start_date} – ${exp.end_date || 'Present'}</span>
+              <span>${escapeHtml(exp.company)} — <span class="fw-normal">${escapeHtml(exp.role)}</span></span>
+              <span class="font-monospace resume-date-text">${escapeHtml(exp.start_date)} – ${escapeHtml(exp.end_date || 'Present')}</span>
             </div>
             ${createHtmlBulletList(splitBullets(exp.description))}
           `;
@@ -1043,11 +1061,12 @@ const groupedSkills = groupSkillsByCategory(skills || []);
         rawProjects.filter((p: any) => selectedProjIds.some(id => matchesProjectId(p, id))).forEach((proj: any) => {
           const linkParts: string[] = [];
           if (proj.github_url) {
-            linkParts.push(`<a href="${ensureHttp(proj.github_url)}" target="_blank" class="small font-monospace text-dark text-decoration-underline">GitHub</a>`);
+            const projHref = safeHref(proj.github_url);
+            if (projHref) linkParts.push(`<a href="${escapeHtml(projHref)}" target="_blank" rel="noopener noreferrer" class="small font-monospace text-dark text-decoration-underline">GitHub</a>`);
           }
 
           // If we have AI-tailored bullets for this project, use them!
-          const tailored = (customTailoredProjects || []).find((tp: any) => matchesProjectId(tp, proj.id));
+          const tailored = (customTailoredProjects || []).find((tp: any) => matchesProjectId(proj, tp.id));
           const bullets = tailored && Array.isArray(tailored.bullets) && tailored.bullets.length > 0
             ? tailored.bullets
             : splitBullets(proj.summary || proj.content?.trim() || '');
@@ -1057,7 +1076,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
           div.className = 'mb-1';
           div.innerHTML = `
             <div class="d-flex justify-content-between align-items-baseline fw-bold small text-dark">
-              <span>${proj.title} ${techStack ? `<span class="fw-normal resume-meta-text" style="font-size: 0.78rem;">— ${techStack}</span>` : ''}</span>
+              <span>${escapeHtml(proj.title)} ${techStack ? `<span class="fw-normal resume-meta-text" style="font-size: 0.78rem;">— ${escapeHtml(techStack)}</span>` : ''}</span>
               ${linkParts.length > 0 ? `<span class="small font-monospace">${linkParts.join(' | ')}</span>` : ''}
             </div>
             ${createHtmlBulletList(bullets)}
@@ -1392,18 +1411,37 @@ const groupedSkills = groupSkillsByCategory(skills || []);
       const selectedExpIds = data.selectedExperiences || [];
       const expToPrint = rawExperiences.filter((e: any) => selectedExpIds.includes(String(e.id)));
 
-      const selectedProjIds = data.selectedProjects || [];
-      const projToPrint = rawProjects.filter((p: any) => selectedProjIds.some(id => matchesProjectId(p, id)));
+      const selectedProjIds: string[] = data.selectedProjects || [];
+      const projToPrint = rawProjects.filter((p: any) => selectedProjIds.some((id: string) => matchesProjectId(p, id)));
 
       const contactList: string[] = [];
-      if (data.location) contactList.push(data.location);
-      if (data.phone) contactList.push(data.phone);
-      if (data.email) contactList.push(data.email);
+      if (data.location) contactList.push(escapeHtml(data.location));
+      if (data.phone) contactList.push(escapeHtml(data.phone));
+      if (data.email) contactList.push(escapeHtml(data.email));
+
+      const safePrintHref = (raw: string): string => {
+        const candidate = ensureHttp(raw).trim();
+        try {
+          const parsed = new URL(candidate);
+          return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+        } catch {
+          return '';
+        }
+      };
 
       const linksList: string[] = [];
-      if (data.linkedin) linksList.push(`<a href="${ensureHttp(data.linkedin)}" target="_blank">LinkedIn</a>`);
-      if (data.github) linksList.push(`<a href="${ensureHttp(data.github)}" target="_blank">GitHub</a>`);
-      if (data.portfolio) linksList.push(`<a href="${ensureHttp(data.portfolio)}" target="_blank">Portfolio</a>`);
+      if (data.linkedin) {
+        const h = safePrintHref(data.linkedin);
+        if (h) linksList.push(`<a href="${escapeHtml(h)}" target="_blank" rel="noopener noreferrer">LinkedIn</a>`);
+      }
+      if (data.github) {
+        const h = safePrintHref(data.github);
+        if (h) linksList.push(`<a href="${escapeHtml(h)}" target="_blank" rel="noopener noreferrer">GitHub</a>`);
+      }
+      if (data.portfolio) {
+        const h = safePrintHref(data.portfolio);
+        if (h) linksList.push(`<a href="${escapeHtml(h)}" target="_blank" rel="noopener noreferrer">Portfolio</a>`);
+      }
 
       const grouped: Record<string, string[]> = {};
       skillsToPrint.forEach((s: any) => {
@@ -1427,7 +1465,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
         <html>
         <head>
           <meta charset="utf-8" />
-          <title>${data.name || 'Resume'} - Print</title>
+          <title>${escapeHtml(data.name || 'Resume')} - Print</title>
           <style>
             @page { size: letter portrait; margin: 0.4in; }
             body {
@@ -1451,7 +1489,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
               display: flex; justify-content: space-between; align-items: baseline; font-size: 9pt; margin-bottom: 2px;
             }
             .date, .tech { color: #4b5563; font-size: 8.5pt; }
-            .compact-mode body { font-size: 9pt; line-height: 1.25; }
+            body.compact-mode { font-size: 9pt; line-height: 1.25; }
             .compact-mode li { margin-bottom: 1px; }
             .resume-style-classic { font-family: 'Georgia', 'Cambria', serif; }
             .resume-style-classic .header { border-bottom: 2px solid #111; }
@@ -1463,7 +1501,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
         </head>
         <body class="${styleClass} ${isCompact}">
           <div class="header">
-            <h1>${data.name || 'RYAN CUCCURULLO'}</h1>
+            <h1>${escapeHtml(data.name || 'RYAN CUCCURULLO')}</h1>
             <div class="contact">${contactList.join(' &bull; ')}</div>
             <div class="links">${linksList.join(' &bull; ')}</div>
           </div>
@@ -1479,7 +1517,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
             <div class="section-title">Technical Skills</div>
             <div style="font-size: 8.5pt; margin-bottom: 6px;">
               ${Object.entries(grouped).map(([cat, list]) => `
-                <div><strong>${cat}:</strong> ${(list as string[]).join(', ')}</div>
+                <div><strong>${escapeHtml(cat)}:</strong> ${(list as string[]).map((name) => escapeHtml(name)).join(', ')}</div>
               `).join('')}
             </div>
           ` : ''}
@@ -1489,8 +1527,8 @@ const groupedSkills = groupSkillsByCategory(skills || []);
             ${expToPrint.map((exp: any) => `
               <div class="exp-item">
                 <div class="exp-header">
-                  <span><strong>${exp.company}</strong> — ${exp.role}</span>
-                  <span class="date">${exp.start_date} – ${exp.end_date || 'Present'}</span>
+                  <span><strong>${escapeHtml(exp.company)}</strong> — ${escapeHtml(exp.role)}</span>
+                  <span class="date">${escapeHtml(exp.start_date)} – ${escapeHtml(exp.end_date || 'Present')}</span>
                 </div>
                 <ul>${splitBullets(exp.description || '').map((b: string) => `<li>${formatBoldText(b)}</li>`).join('')}</ul>
               </div>
@@ -1499,15 +1537,18 @@ const groupedSkills = groupSkillsByCategory(skills || []);
 
           ${projToPrint.length > 0 ? `
             <div class="section-title">Selected Projects</div>
-            ${projToPrint.map((proj: any) => `
+            ${projToPrint.map((proj: any) => {
+              const projGh = proj.github_url ? safePrintHref(proj.github_url) : '';
+              return `
               <div class="proj-item">
                 <div class="proj-header">
-                  <span><strong>${proj.title}</strong> ${proj.tech_stack ? `— <span class="tech">${proj.tech_stack}</span>` : ''}</span>
-                  ${proj.github_url ? `<a href="${ensureHttp(proj.github_url)}" target="_blank">GitHub</a>` : ''}
+                  <span><strong>${escapeHtml(proj.title)}</strong> ${proj.tech_stack ? `— <span class="tech">${escapeHtml(proj.tech_stack)}</span>` : ''}</span>
+                  ${projGh ? `<a href="${escapeHtml(projGh)}" target="_blank" rel="noopener noreferrer">GitHub</a>` : ''}
                 </div>
                 <ul>${splitBullets(proj.summary || proj.content || '').map((b: string) => `<li>${formatBoldText(b)}</li>`).join('')}</ul>
               </div>
-            `).join('')}
+            `;
+            }).join('')}
           ` : ''}
 
           ${data.education ? `
@@ -1540,7 +1581,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
         let selectedProjects = rawProjects
           .filter((p: any) => state.selectedProjects.some(id => matchesProjectId(p, id)))
           .map((p: any) => {
-            const tailored = (customTailoredProjects || []).find((tp: any) => matchesProjectId(tp, p.id));
+            const tailored = (customTailoredProjects || []).find((tp: any) => matchesProjectId(p, tp.id));
             if (tailored) {
               return {
                 ...p,
@@ -1655,7 +1696,7 @@ const groupedSkills = groupSkillsByCategory(skills || []);
       if (docxProjects.length > 0) {
         children.push(new Paragraph({ text: 'PROJECTS', heading: HeadingLevel.HEADING_1 }));
         docxProjects.forEach((proj: any) => {
-          const tailored = (customTailoredProjects || []).find((tp: any) => matchesProjectId(tp, proj.id));
+          const tailored = (customTailoredProjects || []).find((tp: any) => matchesProjectId(proj, tp.id));
           const techStack = tailored?.tech_stack || proj.tech_stack || '';
           children.push(new Paragraph({
             children: [
@@ -1690,4 +1731,10 @@ const groupedSkills = groupSkillsByCategory(skills || []);
 
     renderPreview();
   }
+
+  document.addEventListener('astro:before-swap', () => {
+    resumeBuilderCleanup?.();
+    resumeBuilderCleanup = null;
+  });
+  document.addEventListener('astro:page-load', initAdminResumeBuilder);
 </script>

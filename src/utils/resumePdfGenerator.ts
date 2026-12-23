@@ -159,9 +159,18 @@ export async function downloadResumeDirectPdf(data: ResumePdfData, filename?: st
   const pageWidth = 612; // 8.5in in pt
   const pageHeight = 792; // 11in in pt
   const marginX = isCompact ? 32 : 38;
+  const marginBottom = isCompact ? 28 : 34;
+  const topY = isCompact ? 28 : 34;
   const contentWidth = pageWidth - marginX * 2;
 
   let y = isCompact ? 28 : 36;
+
+  function ensureSpace(neededPt: number) {
+    if (y + neededPt > pageHeight - marginBottom) {
+      doc.addPage();
+      y = topY;
+    }
+  }
 
   // Header Color scheme
   let primaryColor: [number, number, number] = [37, 99, 235]; // Blue
@@ -252,6 +261,7 @@ export async function downloadResumeDirectPdf(data: ResumePdfData, filename?: st
 
   // Helper for Section Titles
   function drawSectionTitle(title: string) {
+    ensureSpace(isCompact ? 24 : 28);
     // Top margin before section title
     y += isCompact ? 1 : 2;
 
@@ -281,8 +291,9 @@ export async function downloadResumeDirectPdf(data: ResumePdfData, filename?: st
       const tokens = parseMarkdownTokens(b);
       const isSingleParagraph = summaryBullets.length === 1;
 
+      const wrapped = wrapFormattedTokens(doc, tokens, isSingleParagraph ? contentWidth : contentWidth - 14, fontFamily, bulletFontSize);
+      ensureSpace(wrapped.length * bulletLineHeight + 8);
       if (isSingleParagraph) {
-        const wrapped = wrapFormattedTokens(doc, tokens, contentWidth, fontFamily, bulletFontSize);
         y = renderWrappedTokens(doc, marginX, y + 6, wrapped, bulletLineHeight, fontFamily, bulletFontSize);
       } else {
         // Bullet point
@@ -291,7 +302,6 @@ export async function downloadResumeDirectPdf(data: ResumePdfData, filename?: st
         doc.setTextColor(55, 65, 81);
         doc.text('•', marginX + 3, y + 6);
 
-        const wrapped = wrapFormattedTokens(doc, tokens, contentWidth - 14, fontFamily, bulletFontSize);
         y = renderWrappedTokens(doc, marginX + 14, y + 6, wrapped, bulletLineHeight, fontFamily, bulletFontSize);
       }
       y += isCompact ? 1.0 : 1.5;
@@ -467,6 +477,7 @@ export async function downloadResumeDirectPdf(data: ResumePdfData, filename?: st
     for (const line of eduLines) {
       const tokens = parseMarkdownTokens(line);
       const wrapped = wrapFormattedTokens(doc, tokens, contentWidth, fontFamily, eduFontSize);
+      ensureSpace(wrapped.length * eduLineHeight + 8);
       y = renderWrappedTokens(doc, marginX, y + 6, wrapped, eduLineHeight, fontFamily, eduFontSize);
       y += isCompact ? 1.0 : 1.2;
     }
@@ -491,7 +502,9 @@ export async function downloadCoverLetterDirectPdf(
   });
 
   const fontFamily = 'helvetica';
+  const pageHeight = 792;
   const marginX = 48;
+  const marginBottom = 48;
   const contentWidth = 612 - marginX * 2;
   let y = 48;
 
@@ -528,6 +541,11 @@ export async function downloadCoverLetterDirectPdf(
     if (!trimmed) continue;
     const tokens = parseMarkdownTokens(trimmed);
     const wrapped = wrapFormattedTokens(doc, tokens, contentWidth, fontFamily, bodyFontSize);
+    const neededHeight = wrapped.length * bodyLineHeight + 12;
+    if (y + neededHeight > pageHeight - marginBottom) {
+      doc.addPage();
+      y = 48;
+    }
     y = renderWrappedTokens(doc, marginX, y + 8, wrapped, bodyLineHeight, fontFamily, bodyFontSize);
     y += 10;
   }
