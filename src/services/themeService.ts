@@ -23,9 +23,10 @@ export interface ThemeCacheStats {
 export class ThemeService {
   private static cachedTheme: Record<string, string> | null = null;
   private static cachedTimestamp: number = 0;
-  // Default TTL: 15 minutes (900,000 ms), stale-while-revalidate window: 60 minutes
-  private static defaultTtlMs: number = 15 * 60 * 1000;
-  private static staleTtlMs: number = 60 * 60 * 1000;
+  // Keep TTL short (5s) so theme updates saved from /admin/theme propagate quickly
+  // across separate warm serverless instances without serving stale colors for long.
+  private static defaultTtlMs: number = 5 * 1000;
+  private static staleTtlMs: number = 5 * 1000;
   private static inFlightTheme: Promise<Record<string, string>> | null = null;
   private static cacheHits: number = 0;
   private static cacheMisses: number = 0;

@@ -122,7 +122,7 @@ const socialImageUrl = /^https?:\/\//i.test(image)
       ]
     })} />
 
-    <style set:html={themeStyle(persistedTheme)}></style>
+    <style id="site-theme-vars" set:html={themeStyle(persistedTheme)}></style>
 
     <!-- Astro ClientRouter for instant SPA page-to-page transitions & link prefetching -->
     <ClientRouter />
@@ -141,7 +141,7 @@ const socialImageUrl = /^https?:\/\//i.test(image)
     <nav class="navbar navbar-expand-lg navbar-dark navbar-glass fixed-top py-2" aria-label="Primary">
       <div class="container">
         <!-- Clean Monospace Brand -->
-        <a class="navbar-brand fw-semibold d-flex align-items-center gap-2 text-decoration-none py-1" href={baseUrl} data-astro-prefetch="load">
+        <a class="navbar-brand fw-semibold d-flex align-items-center gap-2 text-decoration-none py-1" href={baseUrl}>
           <span class="brand-dot" aria-hidden="true"></span>
           <span class="text-light tracking-tight" style="font-size: 1rem;">ryan.cuccurullo</span>
         </a>
@@ -163,19 +163,19 @@ const socialImageUrl = /^https?:\/\//i.test(image)
         <div class="collapse navbar-collapse justify-content-end" id="navbarNav">
           <ul class="navbar-nav align-items-center gap-lg-3 mt-3 mt-lg-0">
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}projects`} aria-current={isProjectsActive ? 'page' : undefined} data-astro-prefetch="load">
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}projects`} aria-current={isProjectsActive ? 'page' : undefined}>
                 Projects
               </a>
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}experience`} aria-current={isExperienceActive ? 'page' : undefined} data-astro-prefetch="load">
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}experience`} aria-current={isExperienceActive ? 'page' : undefined}>
                 Experience
               </a>
             </li>
 
             <li class="nav-item">
-              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}resume`} aria-current={isResumeActive ? 'page' : undefined} data-astro-prefetch="load">
+              <a class="nav-link px-2 py-1 custom-nav-link" href={`${baseUrl}resume`} aria-current={isResumeActive ? 'page' : undefined}>
                 Resume
               </a>
             </li>
@@ -258,6 +258,7 @@ const socialImageUrl = /^https?:\/\//i.test(image)
           canvas.style.display = "none";
           return;
         }
+        canvas.style.display = "";
 
         const primaryRgb =
           rootStyles.getPropertyValue("--canvas-particle-primary-rgb").trim() ||

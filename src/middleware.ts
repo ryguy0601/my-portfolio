@@ -79,12 +79,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
 
   // Edge and Browser Caching Optimization:
-  // Public HTML routes (non-admin, non-API) are cached at the edge with stale-while-revalidate.
+  // Public HTML routes must revalidate so Admin theme and content updates go live immediately.
   if (!isAdminRoute && !isApiRoute && context.request.method === 'GET') {
     if (response.status === 200 && !response.headers.has('Cache-Control')) {
-      response.headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-      response.headers.set('CDN-Cache-Control', 'public, s-maxage=600, stale-while-revalidate=86400');
-      response.headers.set('Vercel-CDN-Cache-Control', 'public, s-maxage=600, stale-while-revalidate=86400');
+      response.headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+      response.headers.set('CDN-Cache-Control', 'no-store');
+      response.headers.set('Vercel-CDN-Cache-Control', 'no-store');
     }
   } else if ((isAdminRoute || isApiRoute) && !pathname.startsWith('/api/project-demo/')) {
     if (!response.headers.has('Cache-Control')) {
